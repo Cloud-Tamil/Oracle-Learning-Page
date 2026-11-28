@@ -127,7 +127,7 @@ Admin access:    OCI Bastion service ──► private targets (no public SSH)
 
 ✅ **Verify:** VCN state is **Available**, CIDR is `10.0.0.0/16`, DNS domain shows `shopsphere.oraclevcn.com`.
 
-<img width="1911" height="755" alt="image" src="https://github.com/user-attachments/assets/54dface7-9ab1-4b83-9d65-0437e574faf0" />
+<img width="1917" height="756" alt="image" src="https://github.com/user-attachments/assets/c59849d3-0b13-4c26-b32e-8f74b5f99a99" />
 
 ---
 
@@ -314,7 +314,7 @@ For each one:
 
 ✅ **Verify:** Five subnets, all **Available**, only `shopsphere-lb-subnet` shows **Public**.
 
-<img width="1912" height="757" alt="image" src="https://github.com/user-attachments/assets/8c805e15-b70c-43f2-8715-9f360c0a6e72" />
+<img width="1907" height="797" alt="image" src="https://github.com/user-attachments/assets/f2b51fd1-b6f7-46fd-bb25-5ed0fe084c1f" />
 
 ---
 
