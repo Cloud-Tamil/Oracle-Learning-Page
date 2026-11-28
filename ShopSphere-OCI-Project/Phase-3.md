@@ -118,12 +118,12 @@ Record your public IP in the notes file as `ADMIN_IP`.
 ```text
 Allow group shopsphere-admins to manage bastion in compartment shopsphere-network
 Allow group shopsphere-admins to manage bastion-session in compartment shopsphere-network
-Allow group shopsphere-admins to read virtual-network-family in compartment shopsphere-network
+Allow group shopsphere-admins to manage virtual-network-family in compartment shopsphere-network
 Allow group shopsphere-admins to read instance-family in compartment shopsphere-app
 Allow group shopsphere-admins to read instance-family in compartment shopsphere-platform
 Allow group shopsphere-admins to read instance-agent-plugins in compartment shopsphere-app
 Allow group shopsphere-admins to read instance-agent-plugins in compartment shopsphere-platform
-Allow group shopsphere-admins to read bastion-work-request in compartment shopsphere-network
+Allow group shopsphere-admins to inspect work-requests in compartment shopsphere-network
 ```
 
 4. Click **Create**.
