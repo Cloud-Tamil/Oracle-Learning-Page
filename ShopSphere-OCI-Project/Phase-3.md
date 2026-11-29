@@ -1,16 +1,16 @@
 # Phase 3 (Advanced, Manual) – Bastion and Secure Administration
 
-Give authorized administrators a **time-limited, audited, IAM-controlled** path to private ShopSphere resources (OKE worker nodes, database, internal VMs) with **no public IPs and no inbound internet ports**. Then give workloads their own identity (instance principals and workload identity) so no long-lived keys live on servers.
+Give authorized administrators a **time-limited, audited, IAM-controlled** path to private ShopSphere resources (OKE worker nodes, private OKE API endpoint, MySQL HeatWave database, internal VMs) with **no public IPs and no inbound internet ports**. Then give workloads their own cloud identity (**Instance Principals** for VMs/nodes and **Workload Identity** for OKE pods) so no static API keys or long-lived passwords ever live on servers.
 
 Everything is done **by hand** in the OCI Console and a terminal.
 
 > **Builds on Phases 1 and 2.**
-> - Compartments: `shopsphere-network` (bastion, network), `shopsphere-security`, `shopsphere-platform`, `shopsphere-app`.
-> - Bastion subnet: `shopsphere-bastion-subnet` (`10.0.5.0/24`, private).
-> - Groups: `shopsphere-admins`, `shopsphere-developers`, `shopsphere-readonly`. Alert topic: `shopsphere-alerts`.
-> - If you already created `shopsphere-bastion` at the end of Phase 2, **do not create it again**; section 4 verifies and tunes it.
+> - Compartments: `Shopsphere` parent → `shopsphere-network` (bastion, VCN, NSGs), `shopsphere-security` (Vault, `shopsphere-alerts`), `shopsphere-platform` (OKE, OCIR), `shopsphere-app` (app compute), `shopsphere-data` (MySQL HeatWave, buckets).
+> - Bastion subnet: `shopsphere-bastion-subnet` (`10.0.5.0/24`, private) with route to NAT Gateway and Service Gateway (`shopsphere-private-rt`).
+> - Groups: `shopsphere-admins`, `shopsphere-developers`, `shopsphere-dba`, `shopsphere-readonly`. Alert topic: `shopsphere-alerts` (Phase 1, section 10.3).
+> - If you already created `shopspherebastion` at the end of Phase 2 (section 12), **do not create it again**; section 4 verifies and tunes it.
 
-> **How to use this guide:** Work top to bottom, tick each ✅ **Verify**, and record OCIDs in your git-ignored notes file (`docs/phase3-notes.md`).
+> **How to use this guide:** Work top to bottom, tick each ✅ **Verify**, and record OCIDs in your git-ignored notes file (`~/shopsphere-oci/docs/phase3-notes.md`).
 
 ---
 
@@ -41,49 +41,52 @@ Everything is done **by hand** in the OCI Console and a terminal.
 
 | Requirement | How this phase meets it |
 |---|---|
-| No public SSH/RDP/DB exposure | Targets keep private IPs only; no internet ingress rules |
-| Auditable | Every session create/delete appears in OCI Audit |
-| Time-bound | Sessions expire (short TTL), cannot be reused |
-| Least privilege | Only named groups may create sessions; only allow-listed IPs may connect |
-| No static credentials on servers | Instance principals and workload identity |
+| No public SSH/RDP/DB exposure | Targets keep private IPs only; zero internet ingress rules |
+| Auditable | Every Bastion session create/delete appears in OCI Audit and triggers an alert email |
+| Time-bound | Sessions expire automatically (short 1-hour TTL max) and cannot be extended |
+| Least privilege | Only authorized IAM groups may create sessions; only allowlisted IPs may connect |
+| No static credentials on servers | Instance Principals for VMs/OKE nodes; Workload Identity for OKE pods |
 
 ### 1.2 What OCI Bastion is
 
-A **managed** jump service. There is no VM to patch. You attach it to **one target subnet**, and it creates a private endpoint there. Sessions then reach targets over the VCN, subject to your security rules.
+A **fully managed, serverless jump service** — there is no jump VM to patch, harden, or monitor. You attach the Bastion to **one private target subnet** (`shopsphere-bastion-subnet`, `10.0.5.0/24`), where OCI creates a private endpoint. Time-limited SSH sessions connect to OCI's public Bastion gateway and emerge inside your VCN from that private endpoint, subject to your NSGs and Security Lists.
 
-| Session type | Use for | Notes |
+| Session type | Use for | How authentication works |
 |---|---|---|
-| **Managed SSH** | Linux compute instances | Needs Oracle Cloud Agent with the **Bastion plugin** enabled on the instance |
-| **SSH port forwarding** | Any private IP and port (SSH to a node, database port, Kubernetes API 6443) | Works with any TCP service |
-| **Dynamic port forwarding (SOCKS5)** | Several targets through one tunnel | Check that your Console offers it |
+| **Managed SSH** | Linux compute instances running Oracle Cloud Agent with the **Bastion plugin** | The Bastion plugin temporarily injects your **session public key** (`shopsphere_bastion.pub`) onto the VM for `opc`, so **both hops use `shopsphere_bastion`** |
+| **SSH port forwarding** | Any private IP and TCP port (OKE API `6443`, MySQL `3306`, worker SSH `22`) | Bastion forwards raw TCP packets; the tunnel uses **`shopsphere_bastion`**, and the target uses its own auth (`shopsphere_node` for SSH, kubeconfig for `6443`, DB user for `3306`) |
+| **Dynamic port forwarding (SOCKS5)** | Reaching multiple private targets through one tunnel | Optional; requires explicit enablement and short TTL |
 
 ### 1.3 Flow
 
 ```text
-Admin workstation (allow-listed public IP, SSH key)
-        │  SSH to the bastion endpoint, session-scoped
+Admin workstation (allowlisted public IP <ADMIN_IP>/32, SSH key)
+        │  Encrypted SSH to host.bastion.<region>.oci.oraclecloud.com
         ▼
-OCI Bastion (private endpoint in shopsphere-bastion-subnet, 10.0.5.0/24)
-        │  private VCN path
+OCI Bastion (`shopspherebastion`, private endpoint in 10.0.5.0/24)
+        │  Private VCN traffic (allowed by CIDR 10.0.5.0/24 in target NSGs)
         ▼
- ┌──────────────┬──────────────┬──────────────┐
- │ OKE worker   │ Database     │ Internal VM  │
- │ (no public   │ (no public   │ (no public   │
- │  IP)         │  IP)         │  IP)         │
- └──────────────┴──────────────┴──────────────┘
+ ┌──────────────────────┬──────────────────────┬──────────────────────┐
+ │ OKE API / Workers    │ MySQL HeatWave       │ Internal Test VM     │
+ │ (10.0.3.x:6443 /     │ (10.0.4.x:3306,      │ (10.0.2.x:22,        │
+ │  10.0.2.x:22)        │  no public IP)       │  no public IP)       │
+ └──────────────────────┴──────────────────────┴──────────────────────┘
 ```
 
 ### 1.4 Corrections to common explanations
 
-| Common statement | Better picture |
+| Common statement | What is actually true in OCI (and what this guide does) |
 |---|---|
-| "Sessions last up to 24 hours" | The Bastion service limits session time to a few hours (up to **3 hours** at the time of writing). Check your bastion's **Maximum session TTL** setting |
-| "Workload identity maps a pod to a **dynamic group**" | OKE workload identity uses **IAM policies with `request.principal` conditions** on the pod's namespace, service account and cluster. Dynamic groups are for **instances** |
-| "Use `resource.type = 'cluster'` to include OKE nodes" | Worker nodes are **compute instances**, so match them with `instance.compartment.id`. The `cluster` rule matches the cluster resource itself |
-| "Bastion rules can reference the bastion NSG" | The managed bastion's **private endpoint is not a VNIC you attach an NSG to**. Use the **bastion subnet CIDR** (`10.0.5.0/24`) as the source on target rules |
-| "Port 1521 for the database" | Only for Oracle Database. Phase 2 assumed MySQL (3306). Use the port your database actually listens on |
+| "Name the bastion `shopsphere-bastion`" | **OCI Bastion names allow alphanumeric characters only (`a-z`, `A-Z`, `0-9`) — hyphens (`-`) are rejected by the OCI Console/API.** Use **`shopspherebastion`** (matching Phase 2, section 12) |
+| "Managed SSH uses `shopsphere_node` on the outer command and `shopsphere_bastion` in `ProxyCommand`" | **False for Managed SSH.** The Bastion plugin injects your **session key** (`shopsphere_bastion.pub`) onto the target VM, so **both hops** in Managed SSH use `shopsphere_bastion`. Separate keys (`shopsphere_bastion` + `shopsphere_node`) apply to **Port Forwarding** (section 8.3) |
+| "Put the Events rule for Bastion alerts in `shopsphere-security`" | **An Events rule only sees events inside its own compartment (and child compartments).** Because `shopspherebastion` lives in `shopsphere-network` (a sibling of `shopsphere-security`), put the Events rule in **`Shopsphere`** (parent) or **`shopsphere-network`**, and point its Notification action to `shopsphere-alerts` in `shopsphere-security` |
+| "Sessions last up to 24 hours" | OCI Bastion caps maximum session TTL at **3 hours (10,800 seconds)**. This guide sets it to **1 hour (3,600 seconds)** |
+| "Bastion rules can reference `shopsphere-bastion-nsg`" | The managed Bastion's private endpoint does **not** attach to an NSG. Target NSGs must allow the **Bastion subnet CIDR (`10.0.5.0/24`)** as the source |
+| "Workload identity maps a pod to a **dynamic group**" | OKE Workload Identity uses **IAM policies with `request.principal` conditions** (`cluster_id`, `namespace`, `service_account`). Dynamic groups are for **compute instances / OKE nodes** |
+| "Use `resource.type = 'cluster'` to match OKE worker nodes" | Worker nodes are **compute instances** — match them with `instance.compartment.id`. `resource.type = 'cluster'` matches the cluster control-plane resource itself |
+| "Port 1521 for the database" | Only for Oracle Database. ShopSphere uses **MySQL HeatWave on TCP 3306** (Phase 6) |
 
-> **Important follow-up to Phase 2:** Phase 2 allowed the bastion through `shopsphere-bastion-nsg`. That works for a self-built jump VM, but for the **managed** Bastion service you must add CIDR-based rules for `10.0.5.0/24` (section 6.2 and 7.4 show where).
+> **Important follow-up to Phase 2:** Phase 2 added `shopsphere-bastion-nsg` as a placeholder source on target NSGs. Because we use the **managed OCI Bastion service**, add CIDR rules for **`10.0.5.0/24`** (section 6.2) so sessions actually reach OKE and HeatWave.
 
 ---
 
@@ -91,29 +94,32 @@ OCI Bastion (private endpoint in shopsphere-bastion-subnet, 10.0.5.0/24)
 
 | Check | How |
 |---|---|
-| You are in `shopsphere-admins` | Domains → your domain → Groups |
+| You are in `shopsphere-admins` | Identity & Security → Domains → your domain → Groups |
 | CLI session valid (optional) | `oci session validate --profile SHOPSPHERE --local` |
-| Bastion subnet exists and is **Private** | Networking → VCN → Subnets |
-| Service gateway route in private RT | Phase 2, section 7.2 |
-| Your current public IP known | `curl ifconfig.me` from the admin machine |
-| Audit and `shopsphere-alerts` topic exist | Phase 1, section 11 |
+| `shopsphere-bastion-subnet` exists and is **Private** | Networking → `shopsphere-vcn` → Subnets (`10.0.5.0/24`) |
+| NAT Gateway & Service Gateway routes in `shopsphere-private-rt` | Phase 2, section 7.2 |
+| Your current public IP known | `curl -s https://ifconfig.me; echo` from your admin machine |
+| Audit active & `shopsphere-alerts` topic **Confirmed** | Phase 1, section 10 |
 
-Record your public IP in the notes file as `ADMIN_IP`.
+Record your public IP in `~/shopsphere-oci/docs/phase3-notes.md` as `ADMIN_IP`.
 
-✅ **Verify:** You can open the bastion subnet and see it listed as **Private**.
+✅ **Verify:** `shopsphere-bastion-subnet` (`10.0.5.0/24`) is **Private**, `shopsphere-private-rt` has both NAT and Service Gateway routes, and `ADMIN_IP` is recorded.
 
 ---
 
 ## 3. IAM Policies for Bastion Access
 
+> **Why create a dedicated Bastion policy if `shopsphere-admins` already has `manage all-resources in compartment Shopsphere` (Phase 1)?**
+> Keeping explicit Bastion policies documents the exact minimum permissions required by OCI Bastion and gives you a ready template for least-privilege roles (`shopsphere-session-users`, `shopsphere-dba`) that do **not** get `manage all-resources`.
+
 ### 3.1 Create the policy
 
-1. Menu → **Identity & Security** → **Policies**; set compartment to **root**.
-2. **Create policy**:
+1. Menu → **Identity & Security** → **Policies**; set compartment filter to **root**.
+2. Click **Create policy**:
    - **Name:** `shopsphere-bastion-policies`
-   - **Description:** `Who may manage Bastion and create sessions`
+   - **Description:** `Explicit Bastion administration and session permissions`
    - **Compartment:** root
-3. Use the **manual editor** and paste:
+3. Toggle **Show manual editor** and paste:
 
 ```text
 Allow group shopsphere-admins to manage bastion in compartment shopsphere-network
@@ -128,30 +134,32 @@ Allow group shopsphere-admins to inspect work-requests in compartment shopsphere
 
 4. Click **Create**.
 
-> **Group syntax:** If your groups live in a non-default identity domain, write `'Domain'/'shopsphere-admins'`.
+> **Non-default identity domain?** Prefix every group as `'YourDomain'/'shopsphere-admins'`.
 >
-> **Resource types:** `bastion-family` is the aggregate for all Bastion resources. Using `bastion` and `bastion-session` separately keeps the grant explicit. Policy resource names can change, so check the policy builder's autocomplete if a statement is rejected.
+> **Why `read instance-agent-plugins` is required:** For **Managed SSH** sessions, OCI Bastion checks whether the target VM's Oracle Cloud Agent has the Bastion plugin enabled. Without `read instance-agent-plugins` on the target's compartment, Managed SSH fails or hides the VM in the Console dropdown.
 
-### 3.2 Who should **not** get access
+### 3.2 Who should **not** get Bastion access
 
 | Group | Bastion access |
 |---|---|
-| `shopsphere-developers` | None by default. Grant only if they truly need node or database access |
-| `shopsphere-readonly` | None (read-only audit role) |
-| `shopsphere-dba` | Optional: only `manage bastion-session` plus access to the database compartment, if DBAs need port forwarding |
+| `shopsphere-developers` | **None by default.** Developers deploy via GitOps (Phase 9), not SSH into nodes |
+| `shopsphere-readonly` | **None** (read-only auditors never open SSH tunnels) |
+| `shopsphere-dba` | Optional: `read bastion` + `manage bastion-session` in `shopsphere-network` + `read virtual-network-family` in `shopsphere-network` for port forwarding to HeatWave (TCP 3306) |
 
-### 3.3 Optional: separate "session user" role
+### 3.3 Optional: separate "session user" role (cannot modify or delete the Bastion)
 
-For admins who can create sessions but cannot change the bastion itself:
+For operators who should create sessions without being able to widen the CIDR allowlist or change TTL:
 
 ```text
 Allow group shopsphere-session-users to read bastion in compartment shopsphere-network
 Allow group shopsphere-session-users to manage bastion-session in compartment shopsphere-network
+Allow group shopsphere-session-users to read virtual-network-family in compartment shopsphere-network
+# Add these two lines ONLY if session-users need Managed SSH (not needed for IP port forwarding):
+Allow group shopsphere-session-users to read instance-family in compartment shopsphere-app
+Allow group shopsphere-session-users to read instance-agent-plugins in compartment shopsphere-app
 ```
 
-Create the group first (Phase 1 pattern), then add this policy statement.
-
-✅ **Verify:** The policy is **Active** and lists every statement you pasted.
+✅ **Verify:** `shopsphere-bastion-policies` is **Active** with zero syntax errors.
 
 ---
 
@@ -160,62 +168,66 @@ Create the group first (Phase 1 pattern), then add this policy statement.
 ### 4.1 If you did **not** create it in Phase 2
 
 1. Menu → **Identity & Security** → **Bastion** → **Create bastion**.
-2. Compartment: `shopsphere-network`.
+2. Set compartment to **`shopsphere-network`**.
 3. Enter:
 
-| Field | Value |
-|---|---|
-| Name | `shopsphere-bastion` |
-| Target virtual cloud network | `shopsphere-vcn` |
-| Target subnet | `shopsphere-bastion-subnet` |
-| CIDR block allowlist | `<ADMIN_IP>/32` |
-| Maximum session TTL | **1 hour** (lower than the maximum on purpose) |
+| Field | Value | Notes |
+|---|---|---|
+| Name | **`shopspherebastion`** | **Alphanumeric only** — OCI rejects hyphens (`-`) in Bastion names |
+| Bastion type | `Standard` | Default managed service |
+| Target virtual cloud network | `shopsphere-vcn` | In `shopsphere-network` |
+| Target subnet | `shopsphere-bastion-subnet` | Private `10.0.5.0/24` |
+| CIDR block allowlist | `<ADMIN_IP>/32` | Single IP only — never `0.0.0.0/0` |
+| Maximum session TTL | **60 minutes (3600 seconds)** | Intentionally shorter than the 3-hour (10,800s) service max |
 
-4. Add the Phase 1 tags → **Create bastion**.
-5. Wait until **Active** and copy the OCID as `BASTION_OCID`.
+4. Add your Phase 1 tags (`shopsphere.environment`, `shopsphere.owner`, `shopsphere.cost-center`) → click **Create bastion**.
+5. Wait until **Active** and record its OCID as `BASTION_OCID` in `phase3-notes.md`.
 
-### 4.2 If you already created it in Phase 2
+### 4.2 If you already created `shopspherebastion` in Phase 2
 
-1. Open `shopsphere-bastion`.
-2. Check **Target subnet**, **CIDR allowlist** and **Maximum session TTL**.
-3. Use **Edit** to set the TTL to 1 hour and remove any broad allowlist entry.
+1. Open **Identity & Security → Bastion → `shopspherebastion`** (compartment `shopsphere-network`).
+2. Verify **Target subnet** is `shopsphere-bastion-subnet`, **CIDR block allowlist** contains only `<ADMIN_IP>/32`, and **Maximum session TTL** is **60 minutes (3600s)**.
+3. Click **Edit** if you need to shorten TTL or tighten the allowlist.
 
 ### 4.3 Allowlist rules
 
-| Use | Value |
+| Scenario | Allowed value |
 |---|---|
 | Single admin workstation | `<ADMIN_IP>/32` |
-| VPN | The VPN egress range |
+| Corporate VPN | Exact VPN egress CIDR |
 | Never | `0.0.0.0/0` |
 
-> If your home IP changes, update the allowlist. Do **not** widen it to "fix" a connection problem.
+> If your ISP changes your home IP, edit the allowlist to the new `/32` and delete the old one. Never widen to `0.0.0.0/0` to troubleshoot.
 
-### 4.4 Remember the endpoint
+### 4.4 Endpoint format
 
-The SSH endpoint has this form (the Console shows the exact command):
+Every session connects to the regional OCI Bastion gateway:
 
 ```text
 host.bastion.<region>.oci.oraclecloud.com
 ```
 
-✅ **Verify:** Bastion is **Active**, target subnet is `shopsphere-bastion-subnet`, allowlist has only your IP, TTL is 1 hour.
+(For example `host.bastion.ap-mumbai-1.oci.oraclecloud.com` or `host.bastion.us-ashburn-1.oci.oraclecloud.com`.)
+
+✅ **Verify:** `shopspherebastion` is **Active**, attached to `shopsphere-bastion-subnet`, allowlist has only `<ADMIN_IP>/32`, and max session TTL is 1 hour.
 
 ---
 
 ## 5. Generate SSH Keys
 
-Use **separate keys** for the bastion session and for the target. Never share keys between admins.
+Use **two separate key pairs** — one for authenticating to **OCI Bastion sessions**, and one for authenticating to **target VMs / OKE worker nodes** over port-forwarding tunnels. Never share private keys across team members.
 
-### 5.1 Bastion session key
+### 5.1 Bastion session key (RSA 4096 — universally accepted by OCI Bastion)
 
 ```bash
+mkdir -p ~/.ssh && chmod 700 ~/.ssh
 ssh-keygen -t rsa -b 4096 -f ~/.ssh/shopsphere_bastion -C "shopsphere-bastion-session"
 chmod 600 ~/.ssh/shopsphere_bastion
 ```
 
-> Bastion sessions have historically required **RSA** public keys. If your Console accepts other types, Ed25519 is fine too; use whatever the **Add SSH key** dialog accepts.
+> Enter a strong **passphrase** when prompted. OCI Bastion accepts RSA (2048/4096) universally; newer tenancies also accept Ed25519, but RSA 4096 avoids any Console validation issues.
 
-### 5.2 Target key (used when you later create nodes or VMs)
+### 5.2 Target node key (Ed25519 — used for OKE nodes & test VM `authorized_keys`)
 
 ```bash
 ssh-keygen -t ed25519 -a 100 -f ~/.ssh/shopsphere_node -C "shopsphere-node-access"
@@ -226,165 +238,163 @@ chmod 600 ~/.ssh/shopsphere_node
 
 | Rule | Why |
 |---|---|
-| Passphrase on every private key | Stolen file alone is useless |
-| One key per admin | Individual accountability and revocation |
-| Store in a password manager or hardware key | Never in Git, chat or tickets |
-| Rotate periodically and on staff changes | Limits long-term exposure |
-| `~/.ssh` is `700`, private keys `600` | SSH refuses loose permissions |
+| Passphrase on every private key | A stolen laptop/key file alone cannot open sessions |
+| One key pair per admin | Individual accountability and clean offboarding |
+| Never commit keys to Git or paste private keys into chat | Public keys (`.pub`) only are pasted into OCI Console |
+| `~/.ssh` is `700`; private keys are `600` | OpenSSH refuses to use keys with loose permissions |
 
-Show the public keys (you will paste these, never the private files):
+Print the **public** keys when pasting into OCI:
 
 ```bash
 cat ~/.ssh/shopsphere_bastion.pub
 cat ~/.ssh/shopsphere_node.pub
 ```
 
-✅ **Verify:** Both key pairs exist with `600` permissions on the private files.
+✅ **Verify:** Both `~/.ssh/shopsphere_bastion` and `~/.ssh/shopsphere_node` exist with `600` permissions and passphrases set.
 
 ---
 
 ## 6. Create a Temporary Test Target
 
-There are no real nodes yet, so build a small throw-away VM to prove the bastion path. You delete it in section 14.
+Because OKE and HeatWave do not exist yet, spin up one small private throw-away VM to test Managed SSH, Port Forwarding, NAT egress, and Instance Principals end to end. You terminate it completely in section 14.
 
-### 6.1 Create a temporary NSG
+### 6.1 Create a temporary NSG (`shopsphere-test-nsg`)
 
-1. Networking → `shopsphere-vcn` → **Network security groups** → **Create**.
-2. Name: `shopsphere-test-nsg`, compartment `shopsphere-network`, with Phase 1 tags.
-3. Add **one** ingress rule:
+Because Phase 2 intentionally left `shopsphere-private-sl` empty (all rules in NSGs), this NSG controls 100% of the test VM's traffic.
 
-| Dir | Source | Protocol | Port | Description |
+1. Menu → **Networking → Virtual cloud networks → `shopsphere-vcn` → Network security groups → Create network security group**.
+2. Name: `shopsphere-test-nsg`, compartment: `shopsphere-network`, add Phase 1 tags.
+3. Add **one ingress** rule and **two egress** rules:
+
+| Dir | Source / Destination | Protocol | Port | Why it is needed |
 |---|---|---|---|---|
-| Ingress | CIDR `10.0.5.0/24` | TCP | 22 | SSH from Bastion subnet (temporary) |
+| **Ingress** | CIDR `10.0.5.0/24` | TCP | `22` | SSH from OCI Bastion private endpoint (temporary) |
+| **Egress** | Service `All <region> Services In Oracle Services Network` | TCP | `443` | Oracle Cloud Agent (Bastion plugin), OCI APIs (Instance Principal), and Oracle Linux `dnf` updates via **Service Gateway** |
+| **Egress** | CIDR `0.0.0.0/0` | TCP | `443` | Required **only** for the section 8.4 NAT Gateway smoke test (`curl https://ifconfig.me`) |
 
-4. Add egress for the Cloud Agent:
+> Without the second egress rule (`0.0.0.0/0` TCP 443), `curl https://ifconfig.me` in section 8.4 will time out because `shopsphere-private-sl` has no default allow-all egress!
 
-| Dir | Destination | Protocol | Port | Description |
+### 6.2 Permanent Bastion rules for real targets (apply now or when creating Phases 4 & 6)
+
+Because OCI Bastion's private endpoint does not use `shopsphere-bastion-nsg`, add CIDR-based ingress from `10.0.5.0/24` to your three permanent target NSGs:
+
+| Target NSG | Source | Protocol | Port | Purpose |
 |---|---|---|---|---|
-| Egress | Service `All <region> Services In Oracle Services Network` | TCP | 443 | Cloud Agent and updates via service gateway |
+| `shopsphere-oke-worker-nsg` | CIDR `10.0.5.0/24` | TCP | `22` | Emergency SSH to OKE worker nodes via Bastion |
+| `shopsphere-oke-api-nsg` | CIDR `10.0.5.0/24` | TCP | `6443` | `kubectl` and `helm` via Bastion port forwarding (Phase 4+) |
+| `shopsphere-database-nsg` | CIDR `10.0.5.0/24` | TCP | `3306` | Admin MySQL HeatWave access via Bastion (Phase 6+) |
 
-### 6.2 Allow the bastion subnet in permanent rules (do this when real targets exist)
+### 6.3 Launch the temporary test VM (`shopsphere-bastion-test`)
 
-For **real** targets, add CIDR-based ingress from the bastion subnet:
-
-| NSG | Source | Port | Purpose |
-|---|---|---|---|
-| `shopsphere-oke-worker-nsg` | CIDR `10.0.5.0/24` | TCP 22 | SSH to nodes via Bastion |
-| `shopsphere-oke-api-nsg` | CIDR `10.0.5.0/24` | TCP 6443 | `kubectl` via Bastion port forwarding |
-| `shopsphere-database-nsg` | CIDR `10.0.5.0/24` | TCP 3306 *(or your DB port)* | Admin DB access via Bastion |
-
-> Add only what you need, and remove it when you no longer need it.
-
-### 6.3 Create the test instance
-
-1. Menu → **Compute** → **Instances** → **Create instance**.
+1. Menu → **Compute → Instances → Create instance**.
 2. Enter:
 
 | Field | Value |
 |---|---|
 | Name | `shopsphere-bastion-test` |
 | Compartment | `shopsphere-app` |
-| Image | Oracle Linux (latest) |
-| Shape | Smallest available (a small flexible shape is enough) |
-| Virtual cloud network | `shopsphere-vcn` (compartment `shopsphere-network`) |
-| Subnet | `shopsphere-oke-worker-subnet` |
-| **Public IPv4 address** | **Do not assign** (the subnet is private) |
+| Image | Oracle Linux 9 (latest) |
+| Shape | Smallest available (e.g. `VM.Standard.E2.1.Micro` Always Free or 1 OCPU flexible) |
+| Virtual cloud network | `shopsphere-vcn` (`shopsphere-network`) |
+| Subnet | `shopsphere-oke-worker-subnet` (`10.0.2.0/24`, private) |
+| **Public IPv4 address** | **Do not assign a public IPv4 address** |
 | Network security group | `shopsphere-test-nsg` |
-| SSH keys | **Paste public key** → paste `shopsphere_node.pub` |
+| SSH keys | **Paste public keys** → paste `~/.ssh/shopsphere_node.pub` |
 
-3. Under **Oracle Cloud Agent**, make sure the **Bastion** plugin is **enabled**.
-4. Add Phase 1 tags (include `shopsphere.environment = dev`).
-5. **Create**; wait for **Running**; note the **private IP** as `TARGET_IP`.
+3. Expand **Show advanced options → Oracle Cloud Agent** → check **Bastion** (enabled).
+4. Add Phase 1 tags (`shopsphere.environment = dev`) → click **Create**.
+5. Wait for state **Running**, record the private IP as `TARGET_IP`, and open the **Oracle Cloud Agent** tab until **Bastion** shows **Running** (takes ~2–5 minutes after boot).
 
-> The Bastion plugin can take a few minutes after boot to show **Running**. Check **Instance details → Oracle Cloud Agent**.
-
-✅ **Verify:** Instance is **Running**, has **no public IP**, and the Bastion plugin shows **Running**.
+✅ **Verify:** `shopsphere-bastion-test` is **Running**, has **no public IP**, has `shopsphere-test-nsg` attached, and the **Bastion** Cloud Agent plugin shows **Running**.
 
 ---
 
 ## 7. Create Sessions
 
-Open **Identity & Security → Bastion → `shopsphere-bastion` → Sessions → Create session**.
+Open **Identity & Security → Bastion → `shopspherebastion` → Sessions → Create session**.
 
-### 7.1 Managed SSH session (to the test VM)
+### 7.1 Managed SSH session (for Oracle Linux VMs with Bastion plugin)
 
 | Field | Value |
 |---|---|
 | Session type | **Managed SSH session** |
 | Session name | `test-managed-ssh` |
-| Username | `opc` (Oracle Linux default) |
-| Compute instance | `shopsphere-bastion-test` |
-| Add SSH key | **Paste public key** → paste `shopsphere_bastion.pub` |
-| Session TTL | `60` minutes or less |
+| Username | `opc` |
+| Compute instance | `shopsphere-bastion-test` (compartment `shopsphere-app`) |
+| Add SSH key | **Paste SSH key** → paste **`~/.ssh/shopsphere_bastion.pub`** |
+| Maximum session TTL | `60` minutes (or less) |
 
-Click **Create session** and wait for **Active**.
+Click **Create session** and wait for **Active** (the Bastion plugin installs your temporary session key onto the VM).
 
-### 7.2 SSH port forwarding session (to the same VM, port 22)
+### 7.2 SSH port forwarding session (works for any private TCP IP + port)
 
 | Field | Value |
 |---|---|
 | Session type | **SSH port forwarding session** |
 | Session name | `test-port-forward` |
 | Connect to the target by using | **IP address** |
-| IP address | `TARGET_IP` |
+| IP address | `<TARGET_IP>` |
 | Port | `22` |
-| Add SSH key | `shopsphere_bastion.pub` |
-| Session TTL | `60` minutes or less |
+| Add SSH key | **Paste SSH key** → paste **`~/.ssh/shopsphere_bastion.pub`** |
+| Maximum session TTL | `60` minutes (or less) |
+
+Click **Create session** and wait for **Active**.
 
 ### 7.3 Dynamic port forwarding (SOCKS5), optional
 
-Use it when you must reach several private hosts in one sitting. Create it like 7.2, choosing the **dynamic / SOCKS5** type if offered. Keep the TTL short and prefer single-target port forwarding when possible.
+Only needed if you must reach several private hosts simultaneously (for example an internal web dashboard plus SSH). Keep TTL short and prefer single-target port forwarding for day-to-day work.
 
-### 7.4 Future target examples
+### 7.4 Reference table for later phases
 
-| Target | Session type | Target | Port |
+| Phase & Target | Session Type | Target | Port |
 |---|---|---|---|
-| OKE worker node | Port forwarding | Node private IP | 22 |
-| OKE API (private endpoint) | Port forwarding | API endpoint private IP | 6443 |
-| Database | Port forwarding | DB private IP | 3306 (or 1521 for Oracle DB) |
+| Phase 4+: OKE Private API (`kubectl`) | SSH port forwarding | OKE API private IP (`10.0.3.x`) | `6443` |
+| Phase 4+: OKE Worker Node SSH | SSH port forwarding | Worker private IP (`10.0.2.x`) | `22` |
+| Phase 6+: MySQL HeatWave (`shopsphere-mysql`) | SSH port forwarding | DB private IP (`10.0.4.x`) | `3306` |
 
-### 7.5 Session rules
+### 7.5 Session discipline
 
-- **One session per task.** Delete it when finished.
-- Session TTL is fixed at creation and **cannot be extended**. Create a new session instead.
-- A session key only authenticates to the bastion; the **target** still needs its own authorization (its `authorized_keys` or Managed SSH).
+- **One session per task** — delete the session as soon as you finish.
+- **TTL cannot be extended** — once expired, create a fresh session.
 
-✅ **Verify:** Both sessions show **Active**.
+✅ **Verify:** Both `test-managed-ssh` and `test-port-forward` show **Active**.
 
 ---
 
 ## 8. Connect and Test
 
-### 8.1 Copy the exact command
+### 8.1 Copy the exact SSH command from Console
 
-Open the session → **⋮ (Actions)** → **Copy SSH command** (or **View SSH command**). Use that command rather than retyping it, because it contains the right region endpoint and session OCID.
+Open each session → **⋮ (Actions)** → **Copy SSH command**. Always start from the Console command so the session OCID and region host are exact, then replace `<privateKey>` with the right local key file.
 
-### 8.2 Managed SSH (shape of the command)
+### 8.2 Connect via Managed SSH (BOTH hops use the Bastion session key!)
 
 ```bash
-ssh -i ~/.ssh/shopsphere_node \
-  -o ProxyCommand='ssh -i ~/.ssh/shopsphere_bastion -W %h:%p -p 22 <SESSION_OCID>@host.bastion.<region>.oci.oraclecloud.com' \
+ssh -i ~/.ssh/shopsphere_bastion \
+  -o ProxyCommand="ssh -i ~/.ssh/shopsphere_bastion -W %h:%p -p 22 <MANAGED_SESSION_OCID>@host.bastion.<region>.oci.oraclecloud.com" \
   -p 22 opc@<TARGET_IP>
 ```
 
-> Use the command the Console shows. Make sure `-i` points to the **bastion session key** in the ProxyCommand and to the **node key** for the final hop.
+> **Why BOTH `-i` flags use `~/.ssh/shopsphere_bastion`:** In a **Managed SSH** session, the Oracle Cloud Agent Bastion plugin temporarily authorizes the **session public key** (`shopsphere_bastion.pub`) on the target VM for user `opc` (and removes it when the session ends). You do **not** need `shopsphere_node` for Managed SSH!
 
-### 8.3 Port forwarding (two terminals)
+### 8.3 Connect via SSH Port Forwarding (TWO separate keys — two terminals!)
 
-**Terminal 1: open the tunnel** (stays running):
+**Terminal 1 — open the Bastion tunnel** (uses **session key** `shopsphere_bastion`):
 
 ```bash
 ssh -i ~/.ssh/shopsphere_bastion -N -L 2222:<TARGET_IP>:22 \
-  -p 22 <SESSION_OCID>@host.bastion.<region>.oci.oraclecloud.com
+  -p 22 <PORTFWD_SESSION_OCID>@host.bastion.<region>.oci.oraclecloud.com
 ```
 
-**Terminal 2: connect through it:**
+**Terminal 2 — SSH through the local tunnel** (uses **target VM key** `shopsphere_node`):
 
 ```bash
 ssh -i ~/.ssh/shopsphere_node -p 2222 opc@127.0.0.1
 ```
 
-### 8.4 Smoke test on the target
+> **Why two different keys here:** Port forwarding does **not** touch the target VM's `authorized_keys` — it only forwards TCP port 22. So Terminal 1 authenticates to OCI Bastion with `shopsphere_bastion`, and Terminal 2 authenticates to the Linux VM with `shopsphere_node`.
+
+### 8.4 Smoke test inside the private VM
 
 ```bash
 hostname
@@ -392,33 +402,35 @@ ip -4 addr show | grep inet
 curl -s -m 5 https://ifconfig.me ; echo
 ```
 
-Expected: the VM's private IP only. The `curl` shows the **NAT gateway's** public IP, proving egress goes through NAT and the VM has no public address of its own.
+Expected:
+- `ip -4 addr` shows only a private IP (`10.0.2.x`) — **zero public IP**.
+- `curl https://ifconfig.me` prints your **NAT Gateway's public IP** (proving outbound traffic routes through NAT while inbound stays completely private).
 
-### 8.5 Negative tests
+### 8.5 Negative security tests (prove the defenses actually block)
 
-| Test | How | Expected |
+| Test | How | Expected Result |
 |---|---|---|
-| Direct SSH from the internet | `ssh -i ~/.ssh/shopsphere_node opc@<TARGET_IP>` from your workstation | Times out (private IP, no route) |
-| Wrong source IP | Try the bastion command from a different network (for example a phone hotspot) | Rejected by the allowlist |
-| Expired session | Wait past the TTL, retry the same command | Connection refused or denied |
-| Deleted session | Delete the session, retry | Denied |
-| Unauthorized user | Sign in as a user **not** in `shopsphere-admins` and open the Bastion page | No create-session permission |
+| Direct SSH from internet | `ssh -i ~/.ssh/shopsphere_node opc@<TARGET_IP>` directly from workstation | Times out (private RFC1918 IP, unreachable from internet) |
+| Non-allowlisted IP | Run the Bastion SSH command from a phone hotspot (different IP) | Connection refused / timed out by Bastion allowlist |
+| Deleted / expired session | Delete `test-port-forward` and retry Terminal 1 command | Authentication rejected immediately |
+| Unauthorized IAM user | Sign in as a user in `shopsphere-readonly` and open Bastion | Cannot create sessions |
 
-> Hotspot test: remember to switch back and **do not** add the hotspot IP to the allowlist.
+> Switch back from your hotspot afterwards — never add a temporary hotspot IP to the Bastion allowlist.
 
-✅ **Verify:** The managed SSH and port-forward connections work, and every negative test fails as expected.
+✅ **Verify:** Managed SSH works, Port Forwarding works, NAT egress works, and all four negative tests fail as expected.
 
 ---
 
 ## 9. Dynamic Groups and Service Policies
 
-**Dynamic groups** let *instances* (not people) receive permissions. Phase 1 created `shopsphere-app-instances`. Now add node and platform groups.
+**Dynamic groups** give **OCI compute instances and OKE worker nodes** (machines, not humans) an identity so they never store static API keys. Phase 1 already created `shopsphere-app-instances` (for `shopsphere-app`). Now add `shopsphere-oke-nodes`.
 
 ### 9.1 Create `shopsphere-oke-nodes`
 
-1. Menu → **Identity & Security** → **Domains** → your domain → **Dynamic groups** → **Create dynamic group**.
-2. **Name:** `shopsphere-oke-nodes`, **Description:** `OKE worker node instances`.
-3. Matching rule (replace the OCIDs):
+1. Menu → **Identity & Security → Domains** → your domain → **Dynamic groups → Create dynamic group**.
+2. **Name:** `shopsphere-oke-nodes`
+3. **Description:** `OKE worker node instances across app and platform compartments`
+4. **Matching rule** (replace with your Phase 1 compartment OCIDs):
 
 ```text
 ANY {
@@ -427,149 +439,154 @@ ANY {
 }
 ```
 
-> Include **every compartment where node pools will be created**. A node pool in a compartment that is not in the rule gets no permissions.
+> Include every compartment where worker nodes or app compute instances will run. A node in a compartment omitted from this rule will fail with `404 NotAuthorizedOrNotFound`.
 
-### 9.2 Optional: separate group for the cluster resource
+### 9.2 Optional: `shopsphere-oke-clusters` (cluster control-plane resource)
 
-If a feature specifically needs the cluster resource as a principal:
+Only needed if an OKE cluster-level feature explicitly asks for the cluster resource principal:
 
 ```text
 ALL {resource.type = 'cluster', resource.compartment.id = '<SHOPSPHERE_PLATFORM_COMPARTMENT_OCID>'}
 ```
 
-Create it as `shopsphere-oke-clusters` and grant only what that feature documents.
+### 9.3 Create the service access policy (`shopsphere-service-access`)
 
-### 9.3 Service access policy
-
-Create a policy `shopsphere-service-access` in the **root** compartment:
+Menu → **Identity & Security → Policies** (root compartment) → **Create policy**:
+- **Name:** `shopsphere-service-access`
+- **Description:** `Least-privilege OCI API permissions for ShopSphere dynamic groups`
 
 ```text
 Allow dynamic-group shopsphere-oke-nodes to read repos in compartment shopsphere-platform
-Allow dynamic-group shopsphere-oke-nodes to read secret-bundles in compartment shopsphere-security
+Allow dynamic-group shopsphere-oke-nodes to use log-content in compartment shopsphere-security
 Allow dynamic-group shopsphere-app-instances to read secret-bundles in compartment shopsphere-security
 ```
 
-> Grant only what each workload needs. Do **not** give nodes `manage` verbs. If you do not use Vault secrets yet, skip the `secret-bundles` lines and add them in the security phase.
+> Never grant `manage` verbs to compute/node dynamic groups. Vault secret reads for Kubernetes pods are handled more narrowly per-pod via **OKE Workload Identity** (section 11 & Phase 10) rather than granting every worker node blanket access to all secrets.
 
-✅ **Verify:** Both dynamic groups show the correct rule, and `shopsphere-service-access` is **Active**.
+✅ **Verify:** `shopsphere-oke-nodes` shows both compartment OCIDs, and `shopsphere-service-access` is **Active**.
 
 ---
 
 ## 10. Instance Principals
 
-**What:** An instance calls OCI APIs **as itself**, using a certificate OCI issues to it, so there is **no API key, config file or password** on the machine.
+**What it is:** A compute instance calls OCI APIs using a short-lived X.509 certificate automatically issued and rotated by OCI's metadata service (`169.254.169.254`). Zero `~/.oci/config`, zero private API key files on disk.
 
 ### 10.1 Prerequisites
 
-- The instance is matched by a dynamic group (section 9).
-- A policy grants that dynamic group the access it needs.
-- The instance can reach the OCI API endpoints (the **service gateway** route and egress rule you built in Phase 2).
+- The VM is matched by a dynamic group (`shopsphere-app-instances` and `shopsphere-oke-nodes` both match `shopsphere-bastion-test` in `shopsphere-app`).
+- A policy grants that dynamic group a specific permission (`read repos in compartment shopsphere-platform`).
+- The VM can reach OCI API endpoints via the **Service Gateway** egress rule in `shopsphere-test-nsg`.
 
-### 10.2 Test from the test VM
+### 10.2 Test Instance Principal from `shopsphere-bastion-test`
 
-Through your bastion session, install the CLI (or use the one preinstalled on Oracle Linux images where available) and run:
-
-```bash
-oci os ns get --auth instance_principal
-```
-
-Expected output: your Object Storage namespace.
-
-To test a negative case:
+Inside your SSH session on `shopsphere-bastion-test`, install the OCI CLI from Oracle Linux's package repo (travels over the Service Gateway) and run both a **positive** and a **negative** authorization test:
 
 ```bash
-oci iam compartment list --auth instance_principal
+# Install OCI CLI on Oracle Linux 9 (no API key config needed!)
+sudo dnf install -y oraclelinux-developer-release-el9
+sudo dnf install -y python39-oci-cli
+
+# Positive test — succeeds because `shopsphere-oke-nodes` has `read repos in compartment shopsphere-platform`
+oci artifacts container repository list \
+  --compartment-id "<SHOPSPHERE_PLATFORM_COMPARTMENT_OCID>" \
+  --auth instance_principal
+
+# Negative test — MUST FAIL with 404 NotAuthorizedOrNotFound (proves least privilege!)
+oci iam compartment list \
+  --compartment-id "<TENANCY_OCID>" \
+  --auth instance_principal
 ```
 
-Expected: **authorization error**, since no policy grants it. That is correct behavior and proves least privilege.
+Expected:
+- `oci artifacts container repository list` returns JSON (`{"data": {"items": []}}` before Phase 5, or your repos later) with **no `~/.oci/config` file present**.
+- `oci iam compartment list` returns `404 NotAuthorizedOrNotFound` — proving the VM only has the narrow permission you granted and nothing else.
 
-> The test VM lives in `shopsphere-app`, so the Phase 1 dynamic group `shopsphere-app-instances` matches it. To make the namespace call succeed, add a **temporary** statement such as `Allow dynamic-group shopsphere-app-instances to read objectstorage-namespaces in tenancy`, test, then **remove it**.
-
-✅ **Verify:** Authorized calls succeed with `--auth instance_principal`, and unauthorized calls fail.
+✅ **Verify:** Authorized Instance Principal API call succeeds with zero stored credentials, and unauthorized call fails with `404 NotAuthorizedOrNotFound`.
 
 ---
 
 ## 11. Workload Identity for OKE Pods
 
-**What:** A pod uses its **Kubernetes service account** to get OCI access, with **no keys in the pod**. IAM policies grant permissions based on the pod's namespace, service account and cluster.
+**What it is:** Instead of granting an entire OKE worker node access to secrets or Object Storage (where every pod on that node would inherit the same permissions), **OKE Workload Identity** binds an IAM policy directly to a single **Kubernetes ServiceAccount + Namespace + Cluster OCID**.
 
 ### 11.1 Requirements
 
-| Item | Detail |
+| Requirement | Detail |
 |---|---|
-| Cluster type | **Enhanced** OKE cluster |
-| Supported services | Not every OCI service and SDK version supports it. Check Oracle's current docs before relying on it |
-| Pod identity | Defined by `namespace` + `service account` + `cluster OCID` |
+| OKE Cluster Type | Must be an **Enhanced** cluster (Phase 4) |
+| Identity Triple | `request.principal.cluster_id` + `request.principal.namespace` + `request.principal.service_account` |
+| Dynamic Group Needed? | **No!** Workload Identity uses `Allow any-user ... where all { request.principal.type = 'workload', ... }` |
 
-> You cannot configure this until the cluster exists, so this section is the **design and policy template**. Apply it in the OKE phase.
+> Because the OKE cluster is built in Phase 4, save this policy template in `~/shopsphere-oci/docs/workload-identity-template.txt` now and apply it in Phases 6, 8, and 10.
 
-### 11.2 Policy template
-
-Create a policy in the **root** compartment when the cluster is ready (replace placeholders):
+### 11.2 Policy templates (ready for Phases 6, 8 and 10)
 
 ```text
-Allow any-user to read secret-bundles in compartment shopsphere-security
+# Example 1 (Phase 6 & 8): Allow ONLY `product-sa` in namespace `shopsphere` to access `shopsphere-assets`
+Allow any-user to manage objects in compartment shopsphere-data
   where all {
     request.principal.type = 'workload',
-    request.principal.namespace = '<k8s-namespace>',
-    request.principal.service_account = '<k8s-service-account>',
-    request.principal.cluster_id = '<CLUSTER_OCID>'
+    request.principal.cluster_id = '<CLUSTER_OCID>',
+    request.principal.namespace = 'shopsphere',
+    request.principal.service_account = 'product-sa',
+    target.bucket.name = 'shopsphere-assets'
+  }
+
+# Example 2 (Phase 10): Allow ONLY `eso-vault-sa` to read Vault secrets in `shopsphere-security`
+Allow any-user to read secret-family in compartment shopsphere-security
+  where all {
+    request.principal.type = 'workload',
+    request.principal.cluster_id = '<CLUSTER_OCID>',
+    request.principal.namespace = 'shopsphere',
+    request.principal.service_account = 'eso-vault-sa'
   }
 ```
 
-### 11.3 Steps when the cluster exists
+### 11.3 Identity decision matrix
 
-1. Create a namespace and a service account in Kubernetes (for example `shopsphere` / `catalog-sa`).
-2. Run the pod using that service account.
-3. Add the policy above with the exact namespace, service account and cluster OCID.
-4. Use an OCI SDK version that supports workload identity inside the pod.
-5. Test: an authorized call succeeds; the same call from a pod with a different service account fails.
-
-> **No dynamic group is involved** for workload identity.
-
-### 11.4 Decision table
-
-| Need | Use |
+| Who/What needs OCI API access? | Correct Mechanism |
 |---|---|
-| VM or OKE **node** needs OCI access | Instance principal + dynamic group |
-| A **pod** needs OCI access | Workload identity + `request.principal` policy |
-| Human or CI job with no instance | Session token (humans) or a tightly scoped API key (last resort) |
+| Human administrator (laptop CLI) | Short-lived session token (`oci session authenticate`) + MFA |
+| Compute VM or OKE **worker node** | **Instance Principal** + Dynamic Group (`shopsphere-oke-nodes`) |
+| Individual **Kubernetes pod** | **OKE Workload Identity** (`request.principal.type = 'workload'`) |
+| GitHub Actions CI | **OIDC Workload Identity Federation** (Phase 9) or scoped dedicated token |
 
-✅ **Verify (design):** The policy template is saved in `docs/` with placeholders, ready for the OKE phase.
+✅ **Verify (design):** Policy template saved in `~/shopsphere-oci/docs/workload-identity-template.txt` using `product-sa` and `eso-vault-sa` for Phases 6–10.
 
 ---
 
 ## 12. Audit and Alerting on Bastion Use
 
-### 12.1 Look at the audit trail
+### 12.1 Inspect the OCI Audit trail
 
-1. Menu → **Observability & Management** → **Audit**.
-2. Compartment: `shopsphere-network` (or root, with sub-compartments included).
-3. Set the time range to the last hour and click **Search**.
-4. Filter or search for events from the **Bastion** service, such as session creation and deletion.
-5. Open an event and confirm it records **who**, **from which IP**, and **when**.
+1. Menu → **Observability & Management → Audit**.
+2. Set compartment to **`shopsphere-network`**, time range to the last hour, and click **Search**.
+3. Locate `CreateSession` and `DeleteSession` events from `bastion`.
+4. Expand an event and confirm it logs **who** (user OCID), **source IP**, **target IP/instance**, and **timestamp**.
 
-### 12.2 Alert on every session creation
+### 12.2 Alert by email on every Bastion session creation
 
-1. Menu → **Observability & Management** → **Events Service** → **Rules** → **Create rule**.
-2. Enter:
+> **Critical Compartment Rule:** An OCI Events rule only captures events emitted in **its own compartment and child compartments**. Because `shopspherebastion` lives in **`shopsphere-network`**, create the Events rule in **`Shopsphere`** (the parent compartment) or **`shopsphere-network`** — **NOT** in `shopsphere-security` (which is a sibling compartment and would silently miss every Bastion event!).
+
+1. Menu → **Observability & Management → Events Service → Rules → Create rule**.
+2. Set compartment selector to **`Shopsphere`** (or **`shopsphere-network`**).
+3. Enter:
 
 | Field | Value |
 |---|---|
 | Display name | `shopsphere-bastion-session-created` |
-| Compartment | `shopsphere-security` |
-| Condition | **Event Type** |
+| Compartment | **`Shopsphere`** *(covers `shopsphere-network` and all children)* |
+| Condition type | **Event Type** |
 | Service name | **Bastion** |
-| Event type | The **Create session** event(s) (begin and end variants may both appear) |
+| Event type | **Session - Create Begin** and/or **Session - Create End** (select both or **Create End** for one clean email per active session) |
 | Action type | **Notifications** |
-| Topic | `shopsphere-alerts` (compartment `shopsphere-security`) |
+| Notification Compartment | `shopsphere-security` |
+| Topic | `shopsphere-alerts` |
 
-3. Click **Create rule**.
-4. Create and delete a short test session, then check your email.
+4. Click **Create rule**.
+5. Test immediately: create a 15-minute port-forwarding session on `shopspherebastion`, delete it, and confirm the alert email arrives in your inbox within 1–2 minutes.
 
-> The Events rule only sees events in its own compartment tree unless created at a higher level. Create it in a compartment that covers the bastion, or at the root if your policy allows.
-
-✅ **Verify:** Audit shows your test session events, and an email arrives when a session is created.
+✅ **Verify:** Audit lists your `CreateSession` / `DeleteSession` events, and the Events rule delivers an email to your inbox when a session is created.
 
 ---
 
@@ -578,36 +595,32 @@ Allow any-user to read secret-bundles in compartment shopsphere-security
 | # | Check | Done |
 |---|---|---|
 | 1 | `shopsphere-bastion-policies` is **Active** | ☐ |
-| 2 | Bastion **Active**, in `shopsphere-bastion-subnet`, allowlist is a single IP, TTL 1 hour | ☐ |
-| 3 | Test VM has **no public IP**; Bastion plugin **Running** | ☐ |
-| 4 | Managed SSH session works end to end | ☐ |
-| 5 | Port-forwarding session works end to end | ☐ |
-| 6 | Direct SSH from the internet to the private IP **fails** | ☐ |
-| 7 | Connection from a non-allowlisted IP **fails** | ☐ |
-| 8 | Session stops working after TTL / deletion | ☐ |
-| 9 | Non-admin user **cannot** create sessions | ☐ |
-| 10 | Audit shows session create/delete events | ☐ |
-| 11 | Events rule emails you on session creation | ☐ |
-| 12 | Dynamic groups `shopsphere-oke-nodes` and `shopsphere-app-instances` exist with correct rules | ☐ |
-| 13 | Instance principal call succeeds (authorized) and fails (unauthorized) | ☐ |
-| 14 | Workload identity policy template documented for the OKE phase | ☐ |
-| 15 | Temporary test resources are **deleted** (section 14) | ☐ |
+| 2 | `shopspherebastion` is **Active**, in `shopsphere-bastion-subnet`, allowlist is `<ADMIN_IP>/32`, TTL 60 min | ☐ |
+| 3 | Test VM `shopsphere-bastion-test` has **no public IP**; Bastion Cloud Agent plugin is **Running** | ☐ |
+| 4 | Managed SSH session connects using `shopsphere_bastion` for both hops | ☐ |
+| 5 | Port-forwarding session connects using `shopsphere_bastion` (tunnel) + `shopsphere_node` (target) | ☐ |
+| 6 | Smoke test proves private IP only (`10.0.2.x`) and outbound egress via NAT Gateway | ☐ |
+| 7 | All four negative tests fail as expected (direct SSH, hotspot IP, deleted session, non-admin user) | ☐ |
+| 8 | Dynamic group `shopsphere-oke-nodes` matches both `shopsphere-app` and `shopsphere-platform` | ☐ |
+| 9 | Instance Principal positive test (`oci artifacts container repository list`) succeeds; negative test (`oci iam compartment list`) fails | ☐ |
+| 10 | Workload Identity policy template (`product-sa`, `eso-vault-sa`) saved for Phases 6–10 | ☐ |
+| 11 | Audit shows session events and Events rule in `Shopsphere` / `shopsphere-network` emails `shopsphere-alerts` | ☐ |
+| 12 | Temporary test VM, boot volume, sessions, and `shopsphere-test-nsg` deleted (section 14) | ☐ |
 
 ---
 
 ## 14. Clean Up the Test Target
 
-Do this as soon as validation passes to avoid cost and exposure.
+Run cleanup immediately after validation so you avoid ongoing compute cost and remove temporary test rules:
 
-1. **Delete sessions:** Bastion → Sessions → select each → **Delete**.
-2. **Terminate the instance:** Compute → Instances → `shopsphere-bastion-test` → **Terminate** (tick **Permanently delete the attached boot volume**).
-3. **Delete the temporary NSG:** `shopsphere-test-nsg` (only after the instance is gone).
-4. **Remove temporary policy lines** you added for the instance principal test.
-5. Remove temporary entries from the local `~/.ssh/known_hosts` for `127.0.0.1:2222` if you used port forwarding.
+1. **Delete test sessions:** Bastion → `shopspherebastion` → Sessions → delete `test-managed-ssh`, `test-port-forward`, and any alert-test session.
+2. **Terminate the test VM:** Compute → Instances → `shopsphere-bastion-test` → **Terminate** (check **Permanently delete the attached boot volume**).
+3. **Delete temporary NSG:** Networking → `shopsphere-vcn` → Network security groups → delete `shopsphere-test-nsg` (after VM termination finishes).
+4. **Clean local `known_hosts`:** `ssh-keygen -R '[127.0.0.1]:2222'`.
 
-> Keep the bastion itself, the policies, the dynamic groups and the Events rule. Those are permanent.
+> **Keep permanently:** `shopspherebastion`, `shopsphere-bastion-policies`, `shopsphere-service-access`, `shopsphere-oke-nodes`, `shopsphere-app-instances`, the permanent `10.0.5.0/24` NSG rules (section 6.2), and the `shopsphere-bastion-session-created` Events rule.
 
-✅ **Verify:** No test instance, volume or NSG remains; Cost Analysis shows no new compute cost.
+✅ **Verify:** Zero test VMs, zero orphaned boot volumes, and `shopsphere-test-nsg` is gone.
 
 ---
 
@@ -615,17 +628,15 @@ Do this as soon as validation passes to avoid cost and exposure.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Cannot see or create bastion | Missing `manage bastion` or wrong compartment | Re-check `shopsphere-bastion-policies` and group membership |
-| Session stays **Creating** or fails | Target unreachable or Bastion plugin not running | Check the plugin status; check security rules allow `10.0.5.0/24` |
-| Managed SSH option unavailable for the instance | Bastion plugin disabled, agent not running, or no `read instance-agent-plugins` | Enable the plugin; give the policy; wait a few minutes |
-| `Permission denied (publickey)` at the target | Wrong key at the final hop or key not on the target | Use the **node key** for the target and the **session key** for the bastion hop |
-| Connection to bastion times out | Your IP is not in the allowlist | Update the allowlist with your current `/32` |
-| Port-forward tunnel opens but target refuses | Target security rules block `10.0.5.0/24` | Add the CIDR ingress rule (section 6.2) |
-| Session works once, then fails | Session expired (TTL) | Create a new session |
-| Cloud Agent cannot reach services | Private RT or NSG egress missing for service gateway | Re-check Phase 2 route 2 and the egress Service rule |
-| `NotAuthorizedOrNotFound` with instance principals | Instance not matched by dynamic group, or no policy | Check the rule's compartment OCID and the policy |
-| Workload identity call denied | Namespace, service account or cluster OCID mismatch | Match them **exactly** in the policy; confirm the cluster is **Enhanced** |
-| Events email never arrives | Subscription unconfirmed, wrong topic, or rule compartment too narrow | Confirm the subscription; recheck the rule |
+| Console rejects Bastion name `shopsphere-bastion` | OCI Bastion names allow alphanumeric characters only (no hyphens) | Name it **`shopspherebastion`** |
+| `Permission denied (publickey)` on **Managed SSH** | Used `shopsphere_node` instead of `shopsphere_bastion` on the outer `ssh -i` flag | Use **`shopsphere_bastion`** for **both** `-i` flags in Managed SSH (section 8.2) |
+| `Permission denied (publickey)` on **Port Forwarding** | Used `shopsphere_bastion` on Terminal 2 instead of `shopsphere_node` | Use `shopsphere_bastion` on Terminal 1 (tunnel) and **`shopsphere_node`** on Terminal 2 (target) |
+| Managed SSH dropdown does not show VM or fails | Bastion Cloud Agent plugin disabled/still starting, or missing `read instance-agent-plugins` | Enable Bastion plugin on VM, verify IAM policy (3.1), wait 3–5 minutes for plugin status `Running` |
+| Connection to `host.bastion...` hangs / times out | Current public IP differs from Bastion CIDR allowlist | Check `curl https://ifconfig.me` and update allowlist to `<NEW_IP>/32` |
+| Port-forward tunnel opens, but SSH/DB connection hangs | Target NSG does not allow ingress from CIDR `10.0.5.0/24` | Add `10.0.5.0/24` ingress rule on the target NSG (section 6.2) — do not rely on `shopsphere-bastion-nsg` |
+| `curl https://ifconfig.me` times out on test VM | `shopsphere-test-nsg` only has Service Gateway egress (missing `0.0.0.0/0:443`) | Add temporary egress `0.0.0.0/0` TCP `443` on `shopsphere-test-nsg` (section 6.1) |
+| `NotAuthorizedOrNotFound` with `--auth instance_principal` | VM compartment missing from dynamic group rule, or IAM policy not yet propagated (takes ~1–2 min) | Verify compartment OCIDs in `shopsphere-oke-nodes` and wait 60 seconds after policy save |
+| Events rule email never arrives | Rule created in sibling compartment `shopsphere-security`, or `shopsphere-alerts` email subscription still `PENDING` | Move Events rule to **`Shopsphere`** or **`shopsphere-network`** and confirm the email subscription |
 
 ---
 
@@ -633,40 +644,36 @@ Do this as soon as validation passes to avoid cost and exposure.
 
 ### Pitfalls
 
-1. **Allowlist set to `0.0.0.0/0`.** It defeats the purpose of the service.
-2. **Long session TTL "for convenience".** Keep it short and create new sessions.
-3. **Sharing one SSH key between admins.** You lose accountability.
-4. **Opening target rules to the world** while debugging. Fix the real issue instead.
-5. **Relying on the bastion NSG** for managed Bastion traffic. Use the subnet CIDR.
-6. **Forgetting the compartments in dynamic group rules.** Nodes in unlisted compartments get no access.
-7. **Using dynamic groups for pods.** Pods use workload identity policies.
-8. **Leaving test VMs running.** They cost money and widen exposure.
-9. **Keeping static API keys on servers** when instance principals exist.
-10. **No alerting.** An unnoticed session is an unaudited session.
+1. **Allowlist set to `0.0.0.0/0`.** Defeats the IP perimeter around your Bastion.
+2. **Putting the Events rule in `shopsphere-security`.** Sibling compartments never receive `shopsphere-network` Bastion events — alerts silently fail.
+3. **Using `shopsphere-bastion-nsg` instead of `10.0.5.0/24`.** Managed OCI Bastion private endpoints do not attach to NSGs.
+4. **Long 3-hour TTLs "for convenience".** Keep TTL at 60 minutes or less and delete sessions when done.
+5. **Sharing one SSH key across admins.** Destroys individual attribution and makes revocation painful.
+6. **Using dynamic groups for Kubernetes pods.** Pods must use OKE Workload Identity (`request.principal.type = 'workload'`), not node-wide dynamic groups.
+7. **Forgetting to terminate `shopsphere-bastion-test` and its boot volume.** Leaves unnecessary exposure and billing.
 
 ### Hardening checklist
 
-- [ ] Bastion allowlist is a single admin `/32` or a VPN range
-- [ ] Maximum session TTL set to 1 hour or less
-- [ ] Only `shopsphere-admins` (and an optional session-users group) can create sessions
-- [ ] Every admin uses their own passphrase-protected key
-- [ ] Target security rules allow only `10.0.5.0/24` on the needed port, and only while needed
-- [ ] No public IPs and no internet SSH/database ingress anywhere
-- [ ] Audit reviewed regularly; Events rule alerts on session creation
-- [ ] Instance principals replace API keys on workloads
-- [ ] Workload identity policies written per namespace and service account
-- [ ] Policies reviewed every quarter; unused dynamic groups removed
+- [ ] Bastion named `shopspherebastion` in `shopsphere-network`, allowlist restricted to `<ADMIN_IP>/32` (or VPN CIDR)
+- [ ] Maximum session TTL set to 60 minutes (3600s) or less
+- [ ] Only `shopsphere-admins` (and optional `shopsphere-session-users`) may create Bastion sessions
+- [ ] Every admin uses separate, passphrase-protected `shopsphere_bastion` and `shopsphere_node` keys (`chmod 600`)
+- [ ] Target NSGs allow only CIDR `10.0.5.0/24` on the exact required ports (`22`, `6443`, `3306`)
+- [ ] Zero public IPs and zero `0.0.0.0/0` SSH/DB ingress rules anywhere in the VCN
+- [ ] Events rule lives in `Shopsphere` (or `shopsphere-network`) and emails `shopsphere-alerts` on every session creation
+- [ ] Instance Principals replace static API keys on VMs/OKE nodes; Workload Identity templates ready for OKE pods
+- [ ] Temporary test VM, boot volume, and `shopsphere-test-nsg` deleted
 - [ ] Decisions recorded in `docs/adr/0003-secure-administration.md`
 
 ---
 
 ## Phase 3 Completion Target
 
-✅ Private ShopSphere infrastructure is reachable only through an **auditable, time-bound, IAM-controlled bastion**, with:
+✅ Private ShopSphere infrastructure is reachable only through an **auditable, time-bound, IAM-controlled OCI Bastion**, with:
 
-- No public exposure of worker nodes, databases or internal VMs
-- Short-lived sessions tied to allow-listed IPs and individual SSH keys
-- Session creation logged in Audit and announced by email
-- Instance principals ready for VMs and nodes, and a workload identity policy plan for pods
+- Zero public exposure of worker nodes, OKE API endpoint, databases, or internal VMs
+- Short-lived sessions locked to allowlisted IPs and passphrase-protected keys
+- Session creation recorded in OCI Audit and emailed via OCI Events + Notifications
+- Instance Principals verified on compute with zero stored API keys, and OKE Workload Identity policies ready for pods
 
-*Next: Phase 4, deploying compute / OKE into the Phase 2 subnets and putting this access model to real use.*
+*End of Phase 3 (Advanced, Manual). Next: Phase 4, creating the private OKE Kubernetes cluster (`shopsphere-oke-cluster`) and connecting `kubectl` through `shopspherebastion`.*
