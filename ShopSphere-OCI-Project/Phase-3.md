@@ -133,6 +133,7 @@ Allow group shopsphere-admins to inspect work-requests in compartment shopsphere
 ```
 
 4. Click **Create**.
+<img width="1912" height="757" alt="image" src="https://github.com/user-attachments/assets/eccfa54e-2c5e-478b-bbb6-92ec91df8308" />
 
 > **Non-default identity domain?** Prefix every group as `'YourDomain'/'shopsphere-admins'`.
 >
@@ -182,6 +183,7 @@ Allow group shopsphere-session-users to read instance-agent-plugins in compartme
 
 4. Add your Phase 1 tags (`shopsphere.environment`, `shopsphere.owner`, `shopsphere.cost-center`) → click **Create bastion**.
 5. Wait until **Active** and record its OCID as `BASTION_OCID` in `phase3-notes.md`.
+<img width="1908" height="749" alt="image" src="https://github.com/user-attachments/assets/85e022f4-4f6b-4530-93bf-16267792f28c" />
 
 ### 4.2 If you already created `shopspherebastion` in Phase 2
 
@@ -204,7 +206,7 @@ Allow group shopsphere-session-users to read instance-agent-plugins in compartme
 Every session connects to the regional OCI Bastion gateway:
 
 ```text
-host.bastion.<region>.oci.oraclecloud.com
+oci bastion bastion list --compartment-id <COMPARTMENT_OCID> --region ap-osaka-1
 ```
 
 (For example `host.bastion.ap-mumbai-1.oci.oraclecloud.com` or `host.bastion.us-ashburn-1.oci.oraclecloud.com`.)
@@ -217,40 +219,152 @@ host.bastion.<region>.oci.oraclecloud.com
 
 Use **two separate key pairs** — one for authenticating to **OCI Bastion sessions**, and one for authenticating to **target VMs / OKE worker nodes** over port-forwarding tunnels. Never share private keys across team members.
 
-### 5.1 Bastion session key (RSA 4096 — universally accepted by OCI Bastion)
+### 5.1 Create SSH directory
 
 ```bash
-mkdir -p ~/.ssh && chmod 700 ~/.ssh
-ssh-keygen -t rsa -b 4096 -f ~/.ssh/shopsphere_bastion -C "shopsphere-bastion-session"
+mkdir -p ~/.ssh
+chmod 700 ~/.ssh
+```
+
+Verify:
+
+```bash
+ls -ld ~/.ssh
+```
+
+### 5.2 Generate Bastion session key (RSA 4096)
+
+Generate an RSA 4096-bit key pair:
+
+```bash
+ssh-keygen -t rsa -b 4096 \
+  -f ~/.ssh/shopsphere_bastion \
+  -C "shopsphere-bastion-session"
+```
+
+Enter a strong **passphrase** when prompted.
+
+Set private and public key permissions:
+
+```bash
 chmod 600 ~/.ssh/shopsphere_bastion
+chmod 644 ~/.ssh/shopsphere_bastion.pub
 ```
 
-> Enter a strong **passphrase** when prompted. OCI Bastion accepts RSA (2048/4096) universally; newer tenancies also accept Ed25519, but RSA 4096 avoids any Console validation issues.
+### 5.3 Generate Target Node key.
 
-### 5.2 Target node key (Ed25519 — used for OKE nodes & test VM `authorized_keys`)
+#### Target Node key (RSA 4096 fallback)
+
+Use this instead if the OCI Console rejects Ed25519 when creating a Compute instance or OKE node pool:
+
+1. Generate Target Node RSA key:
 
 ```bash
-ssh-keygen -t ed25519 -a 100 -f ~/.ssh/shopsphere_node -C "shopsphere-node-access"
-chmod 600 ~/.ssh/shopsphere_node
+ssh-keygen -t rsa -b 4096 \
+  -f ~/.ssh/shopsphere_node \
+  -C "shopsphere-node-access"
 ```
 
-### 5.3 Key hygiene
+When prompted, enter a strong **passphrase**.
+
+2. Set permissions:
+
+```bash
+chmod 700 ~/.ssh
+chmod 600 ~/.ssh/shopsphere_node
+chmod 644 ~/.ssh/shopsphere_node.pub
+```
+
+3. Verify the generated keys:
+
+```bash
+ls -l ~/.ssh/shopsphere_node*
+```
+
+4. Validate the private key:
+
+```bash
+ssh-keygen -y -f ~/.ssh/shopsphere_node > /dev/null \
+  && echo "Target Node RSA key: VALID"
+```
+
+5. Display the public key:
+
+```bash
+cat ~/.ssh/shopsphere_node.pub
+```
+
+Use this public key wherever the target VM requires SSH public-key configuration.
+
+### 5.4 Display public keys
+
+You must upload or provide **only the public keys** where required.
+
+Display Bastion public key:
+
+```bash
+cat ~/.ssh/shopsphere_bastion.pub
+```
+
+Display Target Node public key:
+
+```bash
+cat ~/.ssh/shopsphere_node.pub
+```
+
+> - **Safe to share:** Files ending in `.pub` are public keys.
+> - **Never share:** Private keys without `.pub`. Never upload private keys to OCI Console, GitHub, or chat.
+
+### 5.5 Verify SSH keys
+
+List the directory and key files:
+
+```bash
+echo "===== SSH DIRECTORY ====="
+ls -ld ~/.ssh
+
+echo "===== BASTION KEY ====="
+ls -l ~/.ssh/shopsphere_bastion*
+
+echo "===== NODE KEY ====="
+ls -l ~/.ssh/shopsphere_node*
+```
+
+Verify private key permissions:
+
+```bash
+stat -c "%a %n" \
+  ~/.ssh/shopsphere_bastion \
+  ~/.ssh/shopsphere_node
+```
+
+Expected output:
+
+```text
+600 /home/ubuntu/.ssh/shopsphere_bastion
+600 /home/ubuntu/.ssh/shopsphere_node
+```
+
+Validate both private keys (each command prompts for its passphrase):
+
+```bash
+ssh-keygen -y -f ~/.ssh/shopsphere_bastion > /dev/null \
+  && echo "Bastion private key: VALID"
+
+ssh-keygen -y -f ~/.ssh/shopsphere_node > /dev/null \
+  && echo "Node private key: VALID"
+```
+
+### 5.6 Key hygiene
 
 | Rule | Why |
 |---|---|
 | Passphrase on every private key | A stolen laptop/key file alone cannot open sessions |
 | One key pair per admin | Individual accountability and clean offboarding |
 | Never commit keys to Git or paste private keys into chat | Public keys (`.pub`) only are pasted into OCI Console |
-| `~/.ssh` is `700`; private keys are `600` | OpenSSH refuses to use keys with loose permissions |
+| `~/.ssh` is `700`; private keys `600`; public keys `644` | OpenSSH refuses to use keys with loose permissions |
 
-Print the **public** keys when pasting into OCI:
-
-```bash
-cat ~/.ssh/shopsphere_bastion.pub
-cat ~/.ssh/shopsphere_node.pub
-```
-
-✅ **Verify:** Both `~/.ssh/shopsphere_bastion` and `~/.ssh/shopsphere_node` exist with `600` permissions and passphrases set.
+✅ **Verify:** `~/.ssh` is `700`, both private keys report `600` in `stat`, and `ssh-keygen -y` confirms both keys are `VALID`.
 
 ---
 
@@ -273,6 +387,7 @@ Because Phase 2 intentionally left `shopsphere-private-sl` empty (all rules in N
 | **Egress** | CIDR `0.0.0.0/0` | TCP | `443` | Required **only** for the section 8.4 NAT Gateway smoke test (`curl https://ifconfig.me`) |
 
 > Without the second egress rule (`0.0.0.0/0` TCP 443), `curl https://ifconfig.me` in section 8.4 will time out because `shopsphere-private-sl` has no default allow-all egress!
+<img width="1914" height="749" alt="image" src="https://github.com/user-attachments/assets/db69386a-69e6-423e-9553-afbd6e8d93dd" />
 
 ### 6.2 Permanent Bastion rules for real targets (apply now or when creating Phases 4 & 6)
 
