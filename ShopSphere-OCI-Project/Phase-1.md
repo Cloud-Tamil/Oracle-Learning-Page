@@ -18,8 +18,7 @@ The advanced Phase 1 for **ShopSphere**, done **entirely by hand** through the O
 8. [Create Tags](#8-create-tags)
 9. [Create the Budget and Alerts](#9-create-the-budget-and-alerts)
 10. [Security Baseline: Audit, Cloud Guard, Notifications](#10-security-baseline-audit-cloud-guard-notifications)
-11. [Troubleshooting](#11-troubleshooting)
-12. [Pitfalls and Hardening Checklist](#12-pitfalls-and-hardening-checklist)
+11. [Pitfalls and Hardening Checklist](#12-pitfalls-and-hardening-checklist)
 
 ---
 
@@ -354,27 +353,7 @@ Default retention is 365 days.
 3. Open the topic → **Create subscription** → protocol **Email** → your address.
 4. Open the confirmation email and click **Confirm subscription**. Without this nothing is delivered.
 
-### 10.4 Complete ShopSphere Phase-ID Execution Order (Phase 1 → Phase 13)
-
-Follow these exact Phase IDs in ascending order so every OCI Console dependency exists before the next phase needs it:
-
-| Order | Phase ID | File | What You Build |
-|---|---|---|---|
-| **1st** | **Phase 1** *(this guide)* | [Phase-1.md](./Phase-1.md) | Compartments, IAM Groups/Policies, Dynamic Group, MFA, Tags, Budget, Cloud Guard, `shopsphere-alerts` |
-| **2nd** | **Phase 2** | [Phase-2.md](./Phase-2.md) | Simple Linux Bastion Server (`shopsphere-bastion-vm`) + PuTTY/Pageant access + `shopsphere-vcn`, `shopsphere-igw`, `shopsphere-bastion-subnet`, `shopsphere-bastion-nsg` |
-| **3rd** | **Phase 3** | [Phase-3.md](./Phase-3.md) | Remaining Networking (`shopsphere-nat`, `shopsphere-sgw`, `shopsphere-private-rt`, empty `shopsphere-private-sl`, remaining 4 subnets & 4 NSGs) |
-| **4th** | **Phase 4** | [Phase-4.md](./Phase-4.md) | Access Governance, Instance Principals, OKE Workload Identity & Events Alerts |
-| **5th** | **Phase 5** | [Phase-5.md](./Phase-5.md) | Private OKE Kubernetes Cluster (`shopsphere-oke-cluster`) + System & App Node Pools |
-| **6th** | **Phase 6** | [Phase-6.md](./Phase-6.md) | OCI Container Registry (OCIR) private repos & `ocir-secret` |
-| **7th** | **Phase 7** | [Phase-7.md](./Phase-7.md) | Private MySQL HeatWave (`shopsphere-mysql`), Object Storage buckets & encrypted Block Volumes |
-| **8th** | **Phase 8** | [Phase-8.md](./Phase-8.md) | Build & push ShopSphere microservices & frontend images + DB migrations |
-| **9th** | **Phase 9** | [Phase-9.md](./Phase-9.md) | Deploy ShopSphere to OKE + OCI Native Ingress Controller (`shopsphere-lb`) |
-| **10th** | **Phase 10** | [Phase-10.md](./Phase-10.md) | CI/CD (GitHub Actions) & GitOps (Argo CD) |
-| **11th** | **Phase 11** | [Phase-11.md](./Phase-11.md) | Production Security Hardening (OCI Vault, ESO, OCI WAF, NetworkPolicies) |
-| **12th** | **Phase 12** | [Phase-12.md](./Phase-12.md) | Monitoring, Logging & Alerting (OCI Logging/Alarms, Prometheus, Grafana) |
-| **13th** | **Phase 13** | [Phase-13.md](./Phase-13.md) | High Availability, Backup/DR Drills, `k6` Load Testing & Complete Terraform |
-
-### 10.5 Console checks
+### 10.4 Console checks
 
 | # | Check | Done |
 |---|---|---|
@@ -394,19 +373,7 @@ Follow these exact Phase IDs in ascending order so every OCI Console dependency 
 
 ---
 
-## 11. Troubleshooting
-
-| Symptom | Likely cause | Fix |
-|---|---|---|
-| Cannot sign in after enabling MFA | MFA device mismatch or lost second factor | Use your backup MFA method or break-glass admin account in OCI Console |
-| `404 NotAuthorizedOrNotFound` or "Not authorized" in Console | Missing policy, wrong compartment or region | Check policy statements and group membership in **Identity & Security → Domains → Groups** |
-| Cannot create IAM, tag or budget resources | Not in home region | Switch the top-right region selector to your **home region** |
-| Groups not recognised in a policy | Groups live in a non-default domain | Use `'Domain'/'group'` syntax |
-| No budget emails | Wrong recipient or spam filter | Re-check recipients and spam folder |
-
----
-
-## 12. Pitfalls and Hardening Checklist
+## 11. Pitfalls and Hardening Checklist
 
 ### Pitfalls
 
