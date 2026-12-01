@@ -152,11 +152,13 @@ cat ~/.ssh/shopsphere_node.pub
 
 > 🚫 **Golden Rule:** Files ending in **`.pub`** are public and safe to paste into OCI Console. Files **without `.pub`** are private keys — **never upload them to OCI Console, GitHub, chat, or copy them onto `shopsphere-admin-vm`**.
 
-### 2.4 Record Your Current Laptop Public IP
+### 2.4 Record Your Current Laptop Public IPv4 Address
 
 ```bash
-curl -s https://ifconfig.me && echo
+curl -4 -s https://ifconfig.me && echo
 ```
+
+*(Always include **`-4`** — OCI Bastion's CIDR allowlist expects an **IPv4** `/32` address, not IPv6.)*
 
 Save this IP as `ADMIN_IP` in `~/shopsphere-oci/docs/phase0-notes.md` (you will allow `<ADMIN_IP>/32` on `shopspherebastion`).
 
@@ -395,9 +397,28 @@ ssh -i ~/.ssh/shopsphere_bastion -N \
 ssh -A -i ~/.ssh/shopsphere_node -p 2222 <USER>@127.0.0.1
 ```
 
+*(If modern OpenSSH rejects an RSA key with `Permission denied`, add `-o PubkeyAcceptedAlgorithms=+ssh-rsa` to the `ssh` command.)*
+
 ---
 
-### 5.4 Verify You Are Inside the Private Linux Access Server
+### 5.4 Method C (Zero-Tunnel OCI Console Alternative) — OCI Cloud Shell Private Network
+
+If your local Wi-Fi/corporate firewall blocks outbound port `22` or you want **zero Bastion tunnels**:
+
+1. In the OCI Console top-right bar, click **`>_` (Developer tools → Cloud Shell)**.
+2. In the Cloud Shell toolbar, click **Network → Private network setup**.
+3. Select:
+   - **VCN:** `shopsphere-vcn` (compartment `shopsphere-network`)
+   - **Subnet:** `shopsphere-bastion-subnet` (`10.0.5.0/24`)
+   - **Network security group:** `shopsphere-bastion-nsg`
+4. Click **Use as active network**. Once connected, Cloud Shell sits directly inside your private VCN — SSH directly to `shopsphere-admin-vm` or any private server without creating a Bastion session:
+   ```bash
+   ssh -i ~/.ssh/shopsphere_node <USER>@<ADMIN_VM_PRIVATE_IP>
+   ```
+
+---
+
+### 5.5 Verify You Are Inside the Private Linux Access Server
 
 Once logged into `shopsphere-admin-vm`, run:
 
