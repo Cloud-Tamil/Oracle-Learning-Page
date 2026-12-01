@@ -98,7 +98,7 @@ IAM, tags and budgets are **home-region** resources. Make sure the region select
 4. Click **Create compartment**.
 5. Wait for **Active**, open it, and copy the OCID as **`SHOPSPHERE_COMPARTMENT_OCID`**.
    
-<img width="1914" height="757" alt="image" src="https://github.com/user-attachments/assets/ea9aecb3-3a19-4c00-a396-70eb59a0eeba" />
+<img width="1908" height="783" alt="image" src="https://github.com/user-attachments/assets/bcbac573-75fc-4b04-98bc-0c5d7722e399" />
 
 ---
 
@@ -120,7 +120,7 @@ Copy each OCID into your notes file (`SHOPSPHERE_NETWORK_COMPARTMENT_OCID`, and 
 
 ✅ **Verify:** Compartments page shows `Shopsphere` with five **Active** children.
 
-<img width="1910" height="757" alt="image" src="https://github.com/user-attachments/assets/db662093-de37-48e8-aa51-ecfada900b1b" />
+<img width="1908" height="782" alt="image" src="https://github.com/user-attachments/assets/5730a36b-d26c-42b6-bc7c-820cea3aa23d" />
 
 ---
 
@@ -143,7 +143,7 @@ Menu → **Identity & Security** → **Domains**. Note whether you use the **Def
 | `shopsphere-dba` | Databases and backups |
 | `shopsphere-readonly` | View only |
 
-<img width="1909" height="757" alt="image" src="https://github.com/user-attachments/assets/76136a95-d626-46f0-b401-14b6af20a88d" />
+<img width="1903" height="770" alt="image" src="https://github.com/user-attachments/assets/d16db8f7-05e0-401a-83db-b645f662d861" />
 
 ### 4.3 Add yourself to the admins group
 
@@ -198,7 +198,7 @@ Allow group shopsphere-readonly to read all-resources in compartment Shopsphere
 
 ✅ **Verify:** The policy shows **Active** with all statements and no syntax warnings.
 
-<img width="1915" height="753" alt="image" src="https://github.com/user-attachments/assets/84f5577c-f290-4b8d-a981-99698a0ac7a7" />
+<img width="1911" height="798" alt="image" src="https://github.com/user-attachments/assets/746a72ef-8a14-4f36-947c-4e14dd7e4bb5" />
 
 ---
 
@@ -226,7 +226,7 @@ Allow dynamic-group shopsphere-app-instances to read secret-bundles in compartme
 
 ✅ **Verify:** The dynamic group exists and the rule shows your app compartment OCID.
 
-<img width="1912" height="755" alt="image" src="https://github.com/user-attachments/assets/b64db5f5-e26c-49a2-be4a-da561e47edcd" />
+<img width="1913" height="797" alt="image" src="https://github.com/user-attachments/assets/5eedefba-cd77-441a-81bb-ed37dd8b25c0" />
 
 ---
 
@@ -297,7 +297,7 @@ Open the `shopsphere` namespace → **Create tag key definition** for each:
    - **Budget amount:** for example `50` (or your currency equivalent)
 3. Click **Next**.
 
-<img width="1913" height="754" alt="image" src="https://github.com/user-attachments/assets/3ac14dd7-8b75-455a-bc3a-c89521650edd" />
+<img width="1905" height="787" alt="image" src="https://github.com/user-attachments/assets/3ef1912f-8588-4f51-a01f-db6c677c7115" />
 
 ### 9.2 Alert rules
 
@@ -325,7 +325,7 @@ Click **Create**.
 
 ✅ **Verify:** The budget lists four alert rules and the target shows `Shopsphere`.
 
-<img width="1907" height="752" alt="image" src="https://github.com/user-attachments/assets/0be39ec6-e67e-4fe5-a881-871088d66af0" />
+<img width="1907" height="781" alt="image" src="https://github.com/user-attachments/assets/39979991-e781-4780-bbce-6e6e8de07659" />
 
 ---
 
