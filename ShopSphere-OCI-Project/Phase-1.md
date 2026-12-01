@@ -85,7 +85,7 @@ IAM, tags and budgets are **home-region** resources. Make sure the region select
 4. Click **Create compartment**.
 5. Wait for **Active**, open it, and copy the OCID as `Shopsphere_ compartment_OCID`.
    
-<img width="1914" height="757" alt="image" src="https://github.com/user-attachments/assets/ea9aecb3-3a19-4c00-a396-70eb59a0eeba" />
+<img width="1904" height="789" alt="image" src="https://github.com/user-attachments/assets/879a65a9-e755-4c21-832e-fcdf93698f2a" />
 
 ---
 
@@ -107,7 +107,7 @@ Copy each OCID into your notes file (`SHOPSPHERE_NETWORK_COMPARTMENT_OCID`, and 
 
 ✅ **Verify:** Compartments page shows `Shopsphere` with five **Active** children.
 
-<img width="1910" height="757" alt="image" src="https://github.com/user-attachments/assets/db662093-de37-48e8-aa51-ecfada900b1b" />
+<img width="1906" height="782" alt="image" src="https://github.com/user-attachments/assets/2d73633e-d592-4556-ba56-fc2f24692e40" />
 
 ---
 
@@ -130,7 +130,7 @@ Menu → **Identity & Security** → **Domains**. Note whether you use the **Def
 | `shopsphere-dba` | Databases and backups |
 | `shopsphere-readonly` | View only |
 
-<img width="1909" height="757" alt="image" src="https://github.com/user-attachments/assets/76136a95-d626-46f0-b401-14b6af20a88d" />
+<img width="1900" height="788" alt="image" src="https://github.com/user-attachments/assets/98513be5-7287-4de6-a66f-7df528878048" />
 
 ### 4.3 Add yourself to the admins group
 
@@ -155,23 +155,23 @@ Menu → **Identity & Security** → **Domains**. Note whether you use the **Def
 5. Turn on **Show manual editor** and paste:
 
 ```text
-Allow group shopsphere-admins to manage all-resources in compartment Shopsphere
+Allow group shopsphere-admins to manage all-resources in compartment ShopSphere
 
-Allow group shopsphere-network-admins to manage virtual-network-family in compartment shopsphere-network
-Allow group shopsphere-network-admins to read all-resources in compartment Shopsphere
+Allow group shopsphere-network-admins to manage virtual-network-family in compartment ShopSphere:shopsphere-network
+Allow group shopsphere-network-admins to read all-resources in compartment ShopSphere
 
-Allow group shopsphere-developers to manage instance-family in compartment shopsphere-app
-Allow group shopsphere-developers to manage load-balancers in compartment shopsphere-app
-Allow group shopsphere-developers to manage cluster-family in compartment shopsphere-platform
-Allow group shopsphere-developers to manage repos in compartment shopsphere-platform
-Allow group shopsphere-developers to use virtual-network-family in compartment shopsphere-network
-Allow group shopsphere-developers to read all-resources in compartment Shopsphere
+Allow group shopsphere-developers to manage instance-family in compartment ShopSphere:shopsphere-app
+Allow group shopsphere-developers to manage load-balancers in compartment ShopSphere:shopsphere-app
+Allow group shopsphere-developers to manage cluster-family in compartment ShopSphere:shopsphere-platform
+Allow group shopsphere-developers to manage repos in compartment ShopSphere:shopsphere-platform
+Allow group shopsphere-developers to use virtual-network-family in compartment ShopSphere:shopsphere-network
+Allow group shopsphere-developers to read all-resources in compartment ShopSphere
 
-Allow group shopsphere-dba to manage database-family in compartment shopsphere-data
-Allow group shopsphere-dba to manage object-family in compartment shopsphere-data
-Allow group shopsphere-dba to use virtual-network-family in compartment shopsphere-network
+Allow group shopsphere-dba to manage database-family in compartment ShopSphere:shopsphere-data
+Allow group shopsphere-dba to manage object-family in compartment ShopSphere:shopsphere-data
+Allow group shopsphere-dba to use virtual-network-family in compartment ShopSphere:shopsphere-network
 
-Allow group shopsphere-readonly to read all-resources in compartment Shopsphere
+Allow group shopsphere-readonly to read all-resources in compartment ShopSphere
 ```
 
 6. Click **Create**.
@@ -182,7 +182,7 @@ Allow group shopsphere-readonly to read all-resources in compartment Shopsphere
 
 ✅ **Verify:** The policy shows **Active** with all statements and no syntax warnings.
 
-<img width="1915" height="753" alt="image" src="https://github.com/user-attachments/assets/84f5577c-f290-4b8d-a981-99698a0ac7a7" />
+<img width="1918" height="790" alt="image" src="https://github.com/user-attachments/assets/11d99e83-1939-4bfd-8c4c-bd69f531ff90" />
 
 ---
 
@@ -210,7 +210,7 @@ Allow dynamic-group shopsphere-app-instances to read secret-bundles in compartme
 
 ✅ **Verify:** The dynamic group exists and the rule shows your app compartment OCID.
 
-<img width="1912" height="755" alt="image" src="https://github.com/user-attachments/assets/b64db5f5-e26c-49a2-be4a-da561e47edcd" />
+<img width="1909" height="787" alt="image" src="https://github.com/user-attachments/assets/4b9c81b6-19a2-4484-8138-6fb8004c5cdb" />
 
 ---
 
@@ -281,7 +281,7 @@ Open the `shopsphere` namespace → **Create tag key definition** for each:
    - **Budget amount:** for example `50` (or your currency equivalent)
 3. Click **Next**.
 
-<img width="1913" height="754" alt="image" src="https://github.com/user-attachments/assets/3ac14dd7-8b75-455a-bc3a-c89521650edd" />
+<img width="1901" height="793" alt="image" src="https://github.com/user-attachments/assets/80a3b463-b5b5-4181-aa19-6cc80847c407" />
 
 ### 9.2 Alert rules
 
@@ -309,7 +309,7 @@ Click **Create**.
 
 ✅ **Verify:** The budget lists four alert rules and the target shows `Shopsphere`.
 
-<img width="1907" height="752" alt="image" src="https://github.com/user-attachments/assets/0be39ec6-e67e-4fe5-a881-871088d66af0" />
+<img width="1911" height="796" alt="image" src="https://github.com/user-attachments/assets/547219e7-957f-4f53-a108-37bc973b544e" />
 
 ---
 
