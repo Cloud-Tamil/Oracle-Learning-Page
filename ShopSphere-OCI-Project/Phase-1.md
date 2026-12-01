@@ -1,8 +1,8 @@
-# Phase 1 (Advanced, Manual) – OCI Account and Foundation
+# Phase 0 (Advanced, Manual) – OCI Account and Foundation
 
-The advanced Phase 1 for **ShopSphere**, done **entirely by hand** through the OCI Console and a terminal. No automation scripts, loops or CI. Every step is a click path or a single command you type yourself, followed by a check that it worked.
+The advanced Phase 0 for **ShopSphere**, done **entirely by hand** through the OCI Console and a terminal. No automation scripts, loops or CI. Every step is a click path or a single command you type yourself, followed by a check that it worked.
 
-> **How to use this guide:** Work top to bottom. Tick each ✅ **Verify** box before moving on. Keep a notes file (`~/shopsphere-oci/docs/phase1-notes.md`, git-ignored) to paste OCIDs as you create things.
+> **How to use this guide:** Work top to bottom. Tick each ✅ **Verify** box before moving on. Keep a notes file (`~/shopsphere-oci/docs/phase0-notes.md`, git-ignored) to paste OCIDs as you create things.
 
 ---
 
@@ -15,11 +15,11 @@ The advanced Phase 1 for **ShopSphere**, done **entirely by hand** through the O
 5. [Create IAM Policies](#5-create-iam-policies)
 6. [Create a Dynamic Group](#6-create-a-dynamic-group)
 7. [Enable and Enforce MFA](#7-enable-and-enforce-mfa)
-8. [Create Tags](#9-create-tags)
-9. [Create the Budget and Alerts](#10-create-the-budget-and-alerts)
-10. [Security Baseline: Audit, Cloud Guard, Notifications](#11-security-baseline-audit-cloud-guard-notifications)
-11. [Troubleshooting](#15-troubleshooting)
-12. [Pitfalls and Hardening Checklist](#16-pitfalls-and-hardening-checklist)
+8. [Create Tags](#8-create-tags)
+9. [Create the Budget and Alerts](#9-create-the-budget-and-alerts)
+10. [Security Baseline: Audit, Cloud Guard, Notifications](#10-security-baseline-audit-cloud-guard-notifications)
+11. [Troubleshooting](#11-troubleshooting)
+12. [Pitfalls and Hardening Checklist](#12-pitfalls-and-hardening-checklist)
 
 ---
 
@@ -356,7 +356,7 @@ Default retention is 365 days.
 | 4 | `shopsphere-core-policies` is **Active** | ☐ |
 | 5 | Dynamic group `shopsphere-app-instances` exists | ☐ |
 | 6 | MFA enforced, two methods registered, sign-in tested | ☐ |
-| 7 | CLI session token works (`oci iam region list`) | ☐ |
+| 7 | You can switch into all five child compartments in OCI Console with no authorization error | ☐ |
 | 8 | Tag namespace with three cost-tracking keys | ☐ |
 | 9 | Budget with four alert rules | ☐ |
 | 10 | Audit shows events; Cloud Guard enabled | ☐ |
@@ -370,9 +370,9 @@ Default retention is 365 days.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `401 NotAuthenticated` | Public key not uploaded, wrong fingerprint or expired session | Re-upload the key, compare fingerprints, run `oci session refresh` |
-| `404 NotAuthorizedOrNotFound` | Missing policy, wrong compartment or region | Check policy statements and group membership. OCI uses one error for both cases |
-| Cannot create IAM, tag or budget resources | Not in home region | Switch the region selector to your home region |
+| Cannot sign in after enabling MFA | MFA device mismatch or lost second factor | Use your backup MFA method or break-glass admin account in OCI Console |
+| `404 NotAuthorizedOrNotFound` or "Not authorized" in Console | Missing policy, wrong compartment or region | Check policy statements and group membership in **Identity & Security → Domains → Groups** |
+| Cannot create IAM, tag or budget resources | Not in home region | Switch the top-right region selector to your **home region** |
 | Groups not recognised in a policy | Groups live in a non-default domain | Use `'Domain'/'group'` syntax |
 | No budget emails | Wrong recipient or spam filter | Re-check recipients and spam folder |
 
@@ -403,4 +403,4 @@ Default retention is 365 days.
 - [ ] Tag defaults applied; Cost Analysis grouped by tag
 ---
 
-*End of Phase 1 (Advanced, Manual). Next: Phase 2, Networking (VCN, subnets, gateways, security lists/NSGs), built step by step in `shopsphere-network`.*
+*End of Phase 1 (Advanced, Manual). Next: **[Phase 2](./Phase-2.md)** (Sections 1–2 for local SSH keys), then **[Phase 3](./Phase-3.md)** (Networking in `shopsphere-network`), and return to **[Phase 2](./Phase-2.md)** (Sections 3–10) to launch your Private Linux Access Server.*
