@@ -18,8 +18,7 @@ The advanced Phase 0 for **ShopSphere**, done **entirely by hand** through the O
 8. [Create Tags](#8-create-tags)
 9. [Create the Budget and Alerts](#9-create-the-budget-and-alerts)
 10. [Security Baseline: Audit, Cloud Guard, Notifications](#10-security-baseline-audit-cloud-guard-notifications)
-11. [Troubleshooting](#11-troubleshooting)
-12. [Pitfalls and Hardening Checklist](#12-pitfalls-and-hardening-checklist)
+11. [Pitfalls and Hardening Checklist](#12-pitfalls-and-hardening-checklist)
 
 ---
 
@@ -366,19 +365,7 @@ Default retention is 365 days.
 
 ---
 
-## 11. Troubleshooting
-
-| Symptom | Likely cause | Fix |
-|---|---|---|
-| Cannot sign in after enabling MFA | MFA device mismatch or lost second factor | Use your backup MFA method or break-glass admin account in OCI Console |
-| `404 NotAuthorizedOrNotFound` or "Not authorized" in Console | Missing policy, wrong compartment or region | Check policy statements and group membership in **Identity & Security → Domains → Groups** |
-| Cannot create IAM, tag or budget resources | Not in home region | Switch the top-right region selector to your **home region** |
-| Groups not recognised in a policy | Groups live in a non-default domain | Use `'Domain'/'group'` syntax |
-| No budget emails | Wrong recipient or spam filter | Re-check recipients and spam folder |
-
----
-
-## 12. Pitfalls and Hardening Checklist
+## 11. Pitfalls and Hardening Checklist
 
 ### Pitfalls
 
