@@ -314,7 +314,7 @@ For each one:
 
 ✅ **Verify:** Five subnets, all **Available**, only `shopsphere-lb-subnet` shows **Public**.
 
-<img width="1912" height="757" alt="image" src="https://github.com/user-attachments/assets/8c805e15-b70c-43f2-8715-9f360c0a6e72" />
+<img width="1900" height="801" alt="image" src="https://github.com/user-attachments/assets/da348689-cced-4500-9f32-e117416906e8" />
 
 ---
 
