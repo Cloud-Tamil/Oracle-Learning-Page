@@ -339,7 +339,7 @@ NSGs do nothing until you add rules **and** attach them to resources in later ph
 
 ✅ **Verify:** Five NSGs exist, each with 0 rules for now.
 
-<img width="1908" height="756" alt="image" src="https://github.com/user-attachments/assets/7904b5b2-e276-436a-9684-131d13c1637c" />
+<img width="1905" height="791" alt="image" src="https://github.com/user-attachments/assets/152d4567-1ccb-4825-80ba-64ddd4da70de" />
 
 ---
 
