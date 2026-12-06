@@ -367,7 +367,7 @@ Using **NSG as source/destination** means `Source type = Network security group`
 | Egress | NSG `shopsphere-oke-worker-nsg` | TCP | 30000-32767 | Kubernetes NodePort range |
 | Egress | NSG `shopsphere-oke-worker-nsg` | TCP | 10256 | kube-proxy health check |
 
-<img width="1912" height="754" alt="image" src="https://github.com/user-attachments/assets/1807e087-0cf2-4d93-b863-3dbba06ae5cc" />
+<img width="1913" height="796" alt="image" src="https://github.com/user-attachments/assets/65ec8e35-b7e6-4e65-8794-cd2e0d2b5881" />
 
 ### 11.2 `shopsphere-oke-worker-nsg`
 
