@@ -127,7 +127,7 @@ Admin access:    OCI Bastion service ──► private targets (no public SSH)
 
 ✅ **Verify:** VCN state is **Available**, CIDR is `10.0.0.0/16`, DNS domain shows `shopsphere.oraclevcn.com`.
 
-<img width="1911" height="755" alt="image" src="https://github.com/user-attachments/assets/54dface7-9ab1-4b83-9d65-0437e574faf0" />
+<img width="1907" height="786" alt="image" src="https://github.com/user-attachments/assets/ea5f206c-8def-408b-bd52-d18341f359d0" />
 
 ---
 
@@ -148,7 +148,7 @@ Admin access:    OCI Bastion service ──► private targets (no public SSH)
 
 ✅ **Verify:** Gateway state is **Available** and **Enabled**.
 
-<img width="1913" height="754" alt="image" src="https://github.com/user-attachments/assets/f8505c3d-890f-4a1a-8d5f-363966b1df50" />
+<img width="1906" height="793" alt="image" src="https://github.com/user-attachments/assets/9b92c66e-51d7-4687-862b-f6785ac87c8a" />
 
 ---
 
@@ -169,7 +169,7 @@ Admin access:    OCI Bastion service ──► private targets (no public SSH)
 
 ✅ **Verify:** State is **Available**, and a public IP is shown.
 
-<img width="1913" height="753" alt="image" src="https://github.com/user-attachments/assets/e321d1f6-8c86-459a-b7d1-ba473540603c" />
+<img width="1912" height="788" alt="image" src="https://github.com/user-attachments/assets/ca3bc345-965b-4bae-a992-a244d45ccec1" />
 
 ---
 
@@ -190,7 +190,7 @@ Admin access:    OCI Bastion service ──► private targets (no public SSH)
 
 ✅ **Verify:** State is **Available** and the service shows **All `<region>` Services In Oracle Services Network**.
 
-<img width="1914" height="759" alt="image" src="https://github.com/user-attachments/assets/660c8038-2b52-45bf-a21c-2d1de40cda37" />
+<img width="1898" height="797" alt="image" src="https://github.com/user-attachments/assets/fecfecef-b5c2-42e0-94f0-d3b391ec4c85" />
 
 ---
 
@@ -229,7 +229,7 @@ A route table matches destination CIDRs to a **target**. Create two and **associ
 
 ✅ **Verify:** `shopsphere-public-rt` has 1 rule and `shopsphere-private-rt` has 2 rules, and no rule points at a gateway that does not exist.
 
-<img width="1916" height="755" alt="image" src="https://github.com/user-attachments/assets/7af369cb-bf76-4511-a4ee-75453ec3736c" />
+<img width="1911" height="795" alt="image" src="https://github.com/user-attachments/assets/9ff5514d-db6a-4786-b548-efd22cb6534a" />
 
 ---
 
@@ -261,7 +261,7 @@ Subnets get a security list by default, and the **default** list allows inbound 
 
 ✅ **Verify:** Both lists exist with exactly one ingress rule each and nothing that opens 22 or 3306.
 
-<img width="1911" height="753" alt="image" src="https://github.com/user-attachments/assets/72351af4-cdda-4ebc-a2a9-72688faf2414" />
+<img width="1908" height="807" alt="image" src="https://github.com/user-attachments/assets/54739dba-0bb6-4de6-8e5b-798c6e30e660" />
 
 ---
 
