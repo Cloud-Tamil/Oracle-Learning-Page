@@ -388,7 +388,7 @@ Using **NSG as source/destination** means `Source type = Network security group`
 
 > If your workloads need other outbound ports (for example SMTP or a payment API), add them explicitly rather than opening all egress.
 
-<img width="1912" height="756" alt="image" src="https://github.com/user-attachments/assets/a2c8b3e6-cd93-4cea-a61f-8817ce35ac8d" />
+<img width="1909" height="816" alt="image" src="https://github.com/user-attachments/assets/a2ff5607-778a-4981-8b58-0d9e5b01f286" />
 
 ### 11.3 `shopsphere-oke-api-nsg`
 
