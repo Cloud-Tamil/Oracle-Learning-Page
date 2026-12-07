@@ -123,14 +123,13 @@ Record your public IP in `~/shopsphere-oci/docs/phase4-notes.md` as `ADMIN_IP`.
 3. Toggle **Show manual editor** and paste:
 
 ```text
-Allow group shopsphere-admins to manage bastion in compartment Shopsphere:shopsphere-network
-Allow group shopsphere-admins to manage bastion-session in compartment Shopsphere:shopsphere-network
-Allow group shopsphere-admins to manage virtual-network-family in compartment Shopsphere:shopsphere-network
-Allow group shopsphere-admins to read instance-family in compartment Shopsphere:shopsphere-app
-Allow group shopsphere-admins to read instance-family in compartment Shopsphere:shopsphere-platform
-Allow group shopsphere-admins to read instance-agent-plugins in compartment Shopsphere:shopsphere-app
-Allow group shopsphere-admins to read instance-agent-plugins in compartment Shopsphere:shopsphere-platform
-Allow group shopsphere-admins to inspect work-requests in compartment Shopsphere:shopsphere-network
+Allow group shopsphere-admins to manage bastion in compartment shopsphere-network
+Allow group shopsphere-admins to manage bastion-session in compartment shopsphere-network
+Allow group shopsphere-admins to manage virtual-network-family in compartment shopsphere-network
+Allow group shopsphere-admins to read instance-family in compartment shopsphere-app
+Allow group shopsphere-admins to read instance-family in compartment shopsphere-platform
+Allow group shopsphere-admins to read instance-agent-plugins in compartment shopsphere-platform
+Allow group shopsphere-admins to inspect work-requests in compartment shopsphere-network
 ```
 
 4. Click **Create**.
