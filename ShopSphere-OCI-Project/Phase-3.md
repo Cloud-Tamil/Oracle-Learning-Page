@@ -402,7 +402,7 @@ Using **NSG as source/destination** means `Source type = Network security group`
 | Egress | NSG `shopsphere-oke-worker-nsg` | ICMP | 3, 4 | Path MTU discovery |
 | Egress | Service `All <region> Services In Oracle Services Network` | TCP | 443 | Control plane to OCI services |
 
-<img width="1910" height="759" alt="image" src="https://github.com/user-attachments/assets/83818f17-40b6-45e3-bd39-3977d86d4a46" />
+<img width="1913" height="814" alt="image" src="https://github.com/user-attachments/assets/4a3ce9a6-bc59-4abf-9893-548d350b7471" />
 
 ### 11.4 `shopsphere-database-nsg`
 
@@ -416,7 +416,7 @@ Using **NSG as source/destination** means `Source type = Network security group`
 >
 > If you later choose an **Oracle Database** instead of MySQL, the listener port is typically **1521**, so adjust the rule and ports consistently in both the database and worker NSGs.
 
-<img width="1907" height="751" alt="image" src="https://github.com/user-attachments/assets/fa2483b2-7926-48c8-bfa1-6aa5888c2bcd" />
+<img width="1910" height="814" alt="image" src="https://github.com/user-attachments/assets/3ec88e97-c562-4aae-8770-d916108244c1" />
 
 ### 11.5 `shopsphere-bastion-nsg`
 
@@ -434,7 +434,7 @@ Using **NSG as source/destination** means `Source type = Network security group`
 
 ✅ **Verify:** Counts are LB 4, worker 12, API 7, database 3, bastion 7, and no `0.0.0.0/0` **ingress** rule appears on worker, API, database, or bastion NSGs.
 
-<img width="1915" height="752" alt="image" src="https://github.com/user-attachments/assets/84bc8b2a-aa87-47e9-82cc-4cf631167601" />
+<img width="1914" height="804" alt="image" src="https://github.com/user-attachments/assets/e93e24a0-06f0-4af5-8567-3fcc2cf5f368" />
 
 ---
 
