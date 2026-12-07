@@ -7,7 +7,7 @@ Build a private, production-style **Oracle Kubernetes Engine (OKE)** cluster for
 > - **Subnets:** API endpoint → `shopsphere-oke-api-subnet`; workers → `shopsphere-oke-worker-subnet`; Kubernetes load balancers → `shopsphere-lb-subnet`.
 > - **NSGs:** `shopsphere-oke-api-nsg`, `shopsphere-oke-worker-nsg`, `shopsphere-lb-nsg` (Phase 3).
 > - **Admin access (Phase 2):** Log in directly to **`shopsphere-bastion-vm`** via **PuTTY + Pageant** (`shopsphere-bastion-nsg` already allows TCP `6443` to `shopsphere-oke-api-nsg` and TCP `22` to `shopsphere-oke-worker-nsg`). **SSH key for all OKE worker nodes:** **`shopsphere-key.pub`** (single-line OpenSSH key from Phase 2, section 3.1).
-> - **Dynamic group:** `shopsphere-oke-nodes` already matches the `shopsphere-platform` compartment (Phase 4, section 9).
+> - **Dynamic group:** `shopsphere-oke-nodes` already matches the `shopsphere-platform` compartment (Phase 4, section 6).
 
 > **How to use this guide:** Work top to bottom, tick each ✅ **Verify**, and record OCIDs in your git-ignored notes file (`docs/phase5-notes.md`).
 
@@ -204,7 +204,7 @@ Click **Next**.
 ### 4.4 Wizard Step 3 — Node Pools
 
 - **If the Console allows skipping node pools:** Leave it empty and click **Next** (you will add `shopsphere-system-pool` in Section 5 and `shopsphere-app-pool` in Section 6).
-- **If your Console requires a node pool during creation:** Fill in the **System Node Pool** details from **Section 5** right here (`shopsphere-system-pool`, `shopsphere-oke-worker-subnet` in `shopsphere-network`, `shopsphere-oke-worker-nsg`, no public IP, `~/.ssh/shopsphere_node.pub`), then after creation skip Section 5 and go straight to **Section 6** (`shopsphere-app-pool`).
+- **If your Console requires a node pool during creation:** Fill in the **System Node Pool** details from **Section 5** right here (`shopsphere-system-pool`, `shopsphere-oke-worker-subnet` in `shopsphere-network`, `shopsphere-oke-worker-nsg`, no public IP, `shopsphere-key.pub`), then after creation skip Section 5 and go straight to **Section 6** (`shopsphere-app-pool`).
 
 ---
 
@@ -242,112 +242,194 @@ When status turns **Active**, open the cluster details page and copy these two v
 
 ## 5. Create the System Node Pool (OCI Console Step-by-Step)
 
-*(Skip this section only if your wizard forced you to create `shopsphere-system-pool` in Step 4.4 — go straight to Section 6.)*
+*(Skip this section only if the cluster wizard forced you to create `shopsphere-system-pool` in Step 4.4 — go straight to Section 6.)*
+
+This first node pool (`shopsphere-system-pool`) runs Kubernetes system components (**CoreDNS**, **kube-proxy**, **Metrics Server**, and cluster add-ons), keeping them separate from your ShopSphere microservices (`shopsphere-app-pool` in Section 6).
+
+> **Both Node Pools at a Glance (Sections 5 & 6):**
+>
+> | Setting | Section 5: `shopsphere-system-pool` | Section 6: `shopsphere-app-pool` |
+> |---|---|---|
+> | **Purpose** | Kubernetes system add-ons | ShopSphere microservices + frontend (Phase 9) |
+> | **Compartment** | `shopsphere-platform` | `shopsphere-platform` *(same)* |
+> | **Subnet & NSG** | `shopsphere-oke-worker-subnet` + `shopsphere-oke-worker-nsg` *(in `shopsphere-network`)* | `shopsphere-oke-worker-subnet` + `shopsphere-oke-worker-nsg` *(same)* |
+> | **Compute Size** | `1` OCPU / `8` GB RAM *(dev)* or `2` OCPUs / `16` GB RAM *(prod)* | **`2` OCPUs / `16` GB RAM** *(recommended)* or `1` OCPU / `8` GB RAM *(small Free Tier lab)* |
+> | **Kubernetes Label** | **`shopsphere/pool = system`** | **`shopsphere/pool = app`** |
+
+---
 
 ### 5.1 Open the Add Node Pool Form
 
-1. Open **Developer Services → Kubernetes Clusters (OKE)** in compartment **`shopsphere-platform`**.
-2. Click your active cluster **`shopsphere-oke-cluster`**.
-3. Scroll down to **Resources** (left sidebar) → click **Node pools** → click **Add node pool**.
+1. In OCI Console, go to **Menu (☰) → Developer Services → Kubernetes Clusters (OKE)**.
+2. Confirm the left sidebar compartment is **`shopsphere-platform`**.
+3. Click your active cluster **`shopsphere-oke-cluster`**.
+4. Scroll down to **Resources** (left sidebar) → click **Node pools** → click **Add node pool**.
 
 ---
 
-### 5.2 Node Pool Details (Top Section)
+### 5.2 Screen Section 1 — Node Pool Details (Top of Form)
 
-| Field | What to Select / Enter | Why |
+Fill in these exact fields from top to bottom:
+
+| Field | Exact Value to Enter / Select | Why |
 |---|---|---|
-| **Name** | `shopsphere-system-pool` | System add-ons & shared cluster tooling |
-| **Node type** | **Managed** | Standard worker VMs (do not pick Virtual nodes) |
-| **Compartment** | `shopsphere-platform` | Matches dynamic group `shopsphere-oke-nodes` (Phase 4) |
-| **Kubernetes version** | Same version as `shopsphere-oke-cluster` | Control plane and worker versions must match |
-| **Node count** | **`1`** (dev/learning) or **`2`** (HA) | Keep system pool small for cost control |
+| **Name** | `shopsphere-system-pool` | Dedicated pool for system add-ons & cluster tooling |
+| **Node type** | **Managed** | Standard OKE worker VMs *(do **not** select Virtual nodes)* |
+| **Compartment** | `shopsphere-platform` | Matches Dynamic Group `shopsphere-oke-nodes` (Phase 4, section 6) |
+| **Kubernetes version** | **Exact same version** as `shopsphere-oke-cluster` | Control plane and worker versions must match |
+| **Node count** | **`1`** *(dev / learning)* or **`2`** *(production HA)* | Keep system pool small for cost control |
 
 ---
 
-### 5.3 Placement Configuration & Networking
+### 5.3 Screen Section 2 — Placement Configuration & Networking
 
-> **Important OCI Console tip:** The cluster already binds this pool to `shopsphere-vcn`, but the worker subnet and NSG live in **`shopsphere-network`**. Click **(Change compartment)** → **`shopsphere-network`** above the Subnet and NSG dropdowns if they look empty!
+> **Stop & Check Compartment!** Your cluster lives in `shopsphere-platform`, so the Subnet and NSG dropdowns may appear **empty** at first. Click **`(Change compartment)` → `shopsphere-network`** right above each dropdown!
 
-| Field | Compartment to Pick | Value to Select |
+| Field | Compartment to Select | Exact Value to Pick |
 |---|---|---|
-| **Availability domain** | — | Pick `AD-1` *(in 3-AD regions with 2+ nodes, click **+ Another placement configuration** and add `AD-2`; in 1-AD regions leave Fault domains empty so OCI auto-spreads across FD-1/FD-2/FD-3)* |
-| **Subnet** | `shopsphere-network` | `shopsphere-oke-worker-subnet` (`10.0.2.0/24`, Private) |
-| **Public IP address** | — | **Private / Do not assign a public IP** *(auto-enforced because the subnet is private)* |
-| **Network security groups (NSG)** | `shopsphere-network` | Check **Use network security groups** → select **`shopsphere-oke-worker-nsg`** |
+| **Availability domain** | — | Pick `AD-1` *(in 3-AD regions with 2+ nodes, click **+ Another placement configuration** and add `AD-2`; in 1-AD regions leave **Fault domains** blank so OCI auto-spreads across FD-1/FD-2/FD-3)* |
+| **Subnet** | **`shopsphere-network`** | **`shopsphere-oke-worker-subnet`** (`10.0.2.0/24`, Private) |
+| **Public IP address** | — | **Private / Do not assign a public IP** *(auto-locked because subnet is private)* |
+| **Network security groups (NSG)** | **`shopsphere-network`** | Expand **Show advanced options** under Networking if hidden → ✅ check **Use network security groups** → select **`shopsphere-oke-worker-nsg`** |
 
-> **Critical — do not miss the NSG!** On some OCI Console layouts, **Network security groups** is inside **Show advanced options** under Placement/Networking. Always expand it and attach **`shopsphere-oke-worker-nsg`** — without it, worker nodes cannot reach the API server on ports `6443`/`12250` and will **never join the cluster**.
+> **Critical — do not skip the NSG!** Without **`shopsphere-oke-worker-nsg`**, worker nodes cannot reach the private API server on TCP ports `6443`/`12250` and will **never join the cluster**.
 
 ---
 
-### 5.4 Node Shape, Image & Boot Volume
+### 5.4 Screen Section 3 — Node Shape, Image & Boot Volume
 
-| Field | What to Select / Enter | Notes |
+| Field | Exact Value to Select | Important Rule |
 |---|---|---|
-| **Shape** | `VM.Standard.E4.Flex` (x86) **or** `VM.Standard.A1.Flex` (ARM Free Tier) | Match your choice from Section 1.5; **use the same architecture for both pools** |
-| **OCPUs / Memory** | **`1` OCPU, `8` GB RAM** (dev) or **`2` OCPUs, `16` GB RAM** (prod) | Small footprint is enough for CoreDNS, kube-proxy, Metrics Server |
-| **Image** | Latest **Oracle Linux OKE** image matching your shape & K8s version | Click **Change image** → pick the newest `Oracle-Linux-8.x-...-OKE-1.xx.x` (`x86_64` for E4/E5, `aarch64` for A1). **Never** pick a generic Oracle Linux compute image |
-| **Boot volume** | Leave default (~50 GB) | Uncheck custom boot volume size unless needed |
+| **Shape** | `VM.Standard.E4.Flex` *(x86)* **or** `VM.Standard.A1.Flex` *(ARM Always Free)* | Match your Section 1.5 decision — **you must use this exact same CPU architecture in Section 6** |
+| **OCPUs & Memory** | **`1` OCPU, `8` GB RAM** *(dev / learning)* or **`2` OCPUs, `16` GB RAM** *(prod)* | Small footprint is plenty for CoreDNS, kube-proxy, and Metrics Server |
+| **Image** | Click **Change image** → pick the newest **Oracle Linux OKE** image (`Oracle-Linux-8.x-...-OKE-1.xx.x`) | Must match your **CPU architecture** (`x86_64` for E4, `aarch64` for A1) and **exact cluster Kubernetes version**. **Never** pick a generic Oracle Linux VM image |
+| **Boot volume** | Leave default (~50 GB) | Keep custom boot volume unchecked unless needed |
 
 ---
 
-### 5.5 SSH Key, Labels, Eviction & Tags *(Show Advanced Options)*
+### 5.5 Screen Section 4 — SSH Key, Kubernetes Label, Eviction & Tags *(Expand `Show advanced options`)*
 
-Expand **Show advanced options** at the bottom of the form and set:
+Scroll down, click **Show advanced options**, and set these 4 exact items:
 
-| Field | What to Enter / Select | Notes |
+| Field | Exact Value to Enter | Why This Matters |
 |---|---|---|
-| **SSH keys** | Paste single-line **`shopsphere-key.pub`** *(from Phase 2 PuTTYgen)* | Paste the `ssh-rsa AAAAB3...` line from `shopsphere-key.pub` so **PuTTY + Pageant** on `shopsphere-bastion-vm` can SSH straight into any worker node (`ssh opc@10.0.2.x`). *(**Never** paste your `.ppk` private key.)* |
-| **Kubernetes labels (Initial labels)** | Key: `shopsphere/pool` &nbsp;\|&nbsp; Value: `system` | Click **+ Another label** if adding more |
-| **Node eviction (Cordon and drain)** | Grace duration: **`60`** minutes (`PT60M`) | Safely drains pods during node upgrades |
-| **Tags** | `shopsphere.environment = dev`, `shopsphere.owner`, `shopsphere.cost-center` | Under **Show tagging options** |
+| **SSH keys** | Choose **Paste public keys** → paste the **single-line `ssh-rsa AAAAB3...`** from **`shopsphere-key.pub`** (Phase 2) | Lets you SSH from `shopsphere-bastion-vm` into any worker node (`ssh opc@10.0.2.x`). **Never** paste a `.ppk` private key |
+| **Kubernetes labels (Initial labels)** | Click **Add label** → **Key:** `shopsphere/pool` &nbsp;\|&nbsp; **Value:** `system` | Marks these nodes as the system pool (`shopsphere/pool=system`) |
+| **Node eviction (Cordon and drain)** | **Eviction grace duration:** **`60`** minutes (`PT60M`) | Safely drains running pods during cluster upgrades |
+| **Tags** *(Show tagging options)* | `shopsphere.environment = dev`, `shopsphere.owner`, `shopsphere.cost-center` | Required for Phase 1 cost tracking & budget filtering |
 
-> **Skip custom taints here:** The OCI Console **Add node pool** form does not provide a native Taints input box, and tainting `shopsphere-system-pool` with `NoSchedule` before updating default add-ons would block **CoreDNS** from scheduling (`Pending`). Use the `shopsphere/pool=system` label + `nodeSelector` instead.
+> **Do not add custom taints here:** The OCI Console **Add node pool** form has no native Taints field, and adding a `NoSchedule` taint to `shopsphere-system-pool` before configuring add-on tolerations would leave **CoreDNS** stuck in `Pending`. Use the `shopsphere/pool=system` label instead.
 
 ---
 
-### 5.6 Review and Add
+### 5.6 Final 5-Point Check & Click Add
 
-Before clicking **Add**, confirm these **5 checks**:
-1. **Compartment:** `shopsphere-platform`
-2. **Subnet:** `shopsphere-oke-worker-subnet` (Private, **no public IP**)
-3. **NSG:** **`shopsphere-oke-worker-nsg`** attached
-4. **Shape + Image:** Matching architecture (`x86_64` or `aarch64`) and matching OKE Kubernetes version
-5. **SSH Key + Label:** `shopsphere-key.pub` pasted, label `shopsphere/pool=system` added
+Before clicking **Add**, confirm these **5 exact items**:
+
+1. **Name & Compartment:** `shopsphere-system-pool` in **`shopsphere-platform`**
+2. **Subnet:** `shopsphere-oke-worker-subnet` (`shopsphere-network`), **Private / No Public IP**
+3. **NSG:** **`shopsphere-oke-worker-nsg`** attached *(double-check inside Show advanced options!)*
+4. **Shape & Image:** Matching CPU architecture (`x86_64` or `aarch64`) and matching **Oracle Linux OKE** image
+5. **Label & SSH Key:** Label **`shopsphere/pool = system`** added, single-line **`shopsphere-key.pub`** pasted
 
 Click **Add** and wait **5–10 minutes** for provisioning to finish.
 
-✅ **Verify (in OCI Console):** Open `shopsphere-system-pool` → **Nodes** tab. Every node shows State = **Active**, **Private IP** in `10.0.2.0/24`, and **Public IP** is blank (`—`). *(Kubernetes `Ready` status is verified in Section 7 after opening the Bastion tunnel.)*
+✅ **Verify (in OCI Console):** Open **`shopsphere-system-pool` → Nodes** tab. Every node shows State = **Active**, **Private IP** in `10.0.2.0/24`, and **Public IP** blank (`—`). *(Kubernetes `Ready` status is verified in Section 7 via `kubectl get nodes` from `shopsphere-bastion-vm`.)*
 
 ---
 
 ## 6. Create the Application Node Pool (OCI Console Step-by-Step)
 
-Open **`shopsphere-oke-cluster`** → **Resources → Node pools** → **Add node pool**.
+This second node pool (`shopsphere-app-pool`) runs **only your ShopSphere application pods** (microservices + frontend in Phase 9), keeping them isolated from Kubernetes system add-ons (`shopsphere-system-pool`).
 
-> **Remember:** Click **(Change compartment)** → **`shopsphere-network`** above the Subnet and NSG dropdowns if they appear empty!
+> **Only 3 Things Change From Section 5 (`shopsphere-system-pool`):**
+>
+> | Setting | `shopsphere-system-pool` (Section 5) | `shopsphere-app-pool` (Section 6) |
+> |---|---|---|
+> | **1. Pool Name** | `shopsphere-system-pool` | **`shopsphere-app-pool`** |
+> | **2. Compute Size** | Smaller (`1` OCPU / `8` GB RAM) | **Larger for apps** (`2` OCPUs / `16` GB RAM — *or `1` OCPU / `8` GB for small Free Tier lab*) |
+> | **3. Kubernetes Label** | `shopsphere/pool = system` | **`shopsphere/pool = app`** *(matches `nodeSelector` in Phase 9!)* |
+>
+> **Everything else stays IDENTICAL** (same `shopsphere-platform` compartment, same `shopsphere-oke-worker-subnet`, same `shopsphere-oke-worker-nsg`, same CPU architecture & OKE image, same `shopsphere-key.pub`).
 
-| Field | Compartment | Value to Select / Enter |
+---
+
+### 6.1 Open the Add Node Pool Form
+
+1. In OCI Console, go to **Menu (☰) → Developer Services → Kubernetes Clusters (OKE)**.
+2. Confirm the left sidebar compartment is **`shopsphere-platform`**.
+3. Click **`shopsphere-oke-cluster`**.
+4. Scroll down to **Resources** (left sidebar) → click **Node pools** → click **Add node pool**.
+
+---
+
+### 6.2 Screen Section 1 — Node Pool Details (Top of Form)
+
+Fill in these exact fields from top to bottom:
+
+| Field | Exact Value to Enter / Select | Why |
 |---|---|---|
-| **Name** | — | `shopsphere-app-pool` |
-| **Node type** | — | **Managed** |
-| **Compartment** | — | `shopsphere-platform` |
-| **Kubernetes version** | — | Exact same version as `shopsphere-oke-cluster` |
-| **Node count** | — | **`1`** to start, **`2`** for HA |
-| **Subnet** | `shopsphere-network` | `shopsphere-oke-worker-subnet` (`10.0.2.0/24`, Private) |
-| **Public IP address** | — | **Private / Do not assign a public IP** |
-| **Network security groups** *(check inside Show advanced options if hidden)* | `shopsphere-network` | **`shopsphere-oke-worker-nsg`** |
-| **Shape** | — | **Same CPU architecture** as `shopsphere-system-pool` (e.g. `VM.Standard.E4.Flex` or `VM.Standard.A1.Flex`, `2` OCPUs / `16` GB RAM) |
-| **Image** | — | Latest **Oracle Linux OKE** image matching your shape architecture and Kubernetes version |
-| **SSH keys** *(Show advanced options)* | — | Paste single-line **`shopsphere-key.pub`** *(from Phase 2)* |
-| **Kubernetes labels (Initial labels)** | — | Key: **`shopsphere/pool`** &nbsp;\|&nbsp; Value: **`app`** |
-| **Node eviction (Cordon and drain)** | — | Grace duration: **`60`** minutes |
-| **Tags** | — | `shopsphere.environment = dev`, `shopsphere.owner`, `shopsphere.cost-center` |
+| **Name** | `shopsphere-app-pool` | Dedicated pool for ShopSphere microservices |
+| **Node type** | **Managed** | Standard OKE worker VMs *(do **not** select Virtual nodes)* |
+| **Compartment** | `shopsphere-platform` | Matches Dynamic Group `shopsphere-oke-nodes` (Phase 4, section 6) |
+| **Kubernetes version** | **Exact same version** as `shopsphere-oke-cluster` | Control plane and worker versions must match |
+| **Node count** | **`1`** *(dev / learning)* or **`2`** *(production HA)* | Start with `1` to save cost; scale up anytime later |
 
-Click **Add** and wait **5–10 minutes** for nodes to turn **Active**.
+---
 
-> Why the same subnet and NSG? Both pools are workers. Separation is done by **pool, label (`shopsphere/pool=system` vs `shopsphere/pool=app`), and Kubernetes scheduling**, not by network.
+### 6.3 Screen Section 2 — Placement Configuration & Networking
 
-✅ **Verify (in OCI Console):** Both `shopsphere-system-pool` and `shopsphere-app-pool` show **Active** nodes with private IPs in `10.0.2.0/24` and blank (`—`) Public IPs.
+> **Stop & Check Compartment!** Your cluster lives in `shopsphere-platform`, so the Subnet and NSG dropdowns may appear **empty** at first. Click **`(Change compartment)` → `shopsphere-network`** right above each dropdown!
+
+| Field | Compartment to Select | Exact Value to Pick |
+|---|---|---|
+| **Availability domain** | — | Pick `AD-1` *(in 3-AD regions with 2+ nodes, click **+ Another placement configuration** and add `AD-2`; in 1-AD regions leave **Fault domains** blank so OCI auto-spreads across FD-1/FD-2/FD-3)* |
+| **Subnet** | **`shopsphere-network`** | **`shopsphere-oke-worker-subnet`** (`10.0.2.0/24`, Private) |
+| **Public IP address** | — | **Private / Do not assign a public IP** *(auto-locked because subnet is private)* |
+| **Network security groups (NSG)** | **`shopsphere-network`** | Expand **Show advanced options** under Networking if hidden → ✅ check **Use network security groups** → select **`shopsphere-oke-worker-nsg`** |
+
+> **Why do both pools use the SAME subnet and SAME NSG?**
+> Both pools are Kubernetes worker nodes with identical network requirements (OKE API on `6443`, MySQL on `3306`, Load Balancer health checks, NAT + Service Gateways). Workload separation happens inside Kubernetes via the **`shopsphere/pool`** label (`system` vs `app`), not by creating duplicate subnets or NSGs.
+
+---
+
+### 6.4 Screen Section 3 — Node Shape, Image & Boot Volume
+
+| Field | Exact Value to Select | Important Rule |
+|---|---|---|
+| **Shape** | **Exact same CPU architecture as `shopsphere-system-pool`** (`VM.Standard.E4.Flex` for x86 **or** `VM.Standard.A1.Flex` for ARM Always Free) | **Never mix x86 and ARM** unless every image is multi-arch |
+| **OCPUs & Memory** | **`2` OCPUs, `16` GB RAM** *(recommended for 7 microservices)* — or **`1` OCPU, `8` GB RAM** *(if staying inside smaller Free Tier quota)* | Application pool needs more RAM/CPU than the system pool |
+| **Image** | Click **Change image** → pick the **exact same Oracle Linux OKE image** used in Section 5 (`Oracle-Linux-8.x-...-OKE-1.xx.x`) | Must match both your **CPU architecture** (`x86_64` or `aarch64`) and **exact cluster Kubernetes version**. **Never** pick a generic Oracle Linux VM image |
+| **Boot volume** | Leave default (~50 GB) | Keep custom boot volume unchecked unless needed |
+
+---
+
+### 6.5 Screen Section 4 — SSH Key, Kubernetes Label, Eviction & Tags *(Expand `Show advanced options`)*
+
+Scroll down, click **Show advanced options**, and set these 4 exact items:
+
+| Field | Exact Value to Enter | Why This Matters |
+|---|---|---|
+| **SSH keys** | Choose **Paste public keys** → paste the **single-line `ssh-rsa AAAAB3...`** from **`shopsphere-key.pub`** (Phase 2) | Lets you SSH from `shopsphere-bastion-vm` into any app worker node (`ssh opc@10.0.2.x`). **Never** paste a `.ppk` private key |
+| **Kubernetes labels (Initial labels)** | Click **Add label** → **Key:** `shopsphere/pool` &nbsp;\|&nbsp; **Value:** `app` | **Critical!** Every ShopSphere microservice YAML in Phase 9 uses `nodeSelector: shopsphere/pool: app` to land on this pool |
+| **Node eviction (Cordon and drain)** | **Eviction grace duration:** **`60`** minutes (`PT60M`) | Safely drains running pods during cluster upgrades |
+| **Tags** *(Show tagging options)* | `shopsphere.environment = dev`, `shopsphere.owner`, `shopsphere.cost-center` | Required for Phase 1 cost tracking & budget filtering |
+
+---
+
+### 6.6 Final 5-Point Check & Click Add
+
+Before clicking **Add**, confirm these **5 exact items**:
+
+1. **Name & Compartment:** `shopsphere-app-pool` in **`shopsphere-platform`**
+2. **Subnet:** `shopsphere-oke-worker-subnet` (`shopsphere-network`), **Private / No Public IP**
+3. **NSG:** **`shopsphere-oke-worker-nsg`** attached *(double-check inside Show advanced options!)*
+4. **Shape & Image:** Same CPU architecture as `shopsphere-system-pool`, using the same **Oracle Linux OKE** image
+5. **Label & SSH Key:** Label **`shopsphere/pool = app`** added, single-line **`shopsphere-key.pub`** pasted
+
+Click **Add** and wait **5–10 minutes** for provisioning to finish.
+
+✅ **Verify (in OCI Console):** Open **`shopsphere-oke-cluster` → Resources → Node pools**. Both **`shopsphere-system-pool`** and **`shopsphere-app-pool`** must show State = **Active**, and clicking each pool's **Nodes** tab must show **Active** nodes with Private IPs in `10.0.2.0/24` and blank (`—`) Public IPs.
 
 ---
 
@@ -785,7 +867,7 @@ Verify Metrics Server first:
 kubectl top nodes
 ```
 
-> **Cluster Autoscaler:** In the Console open the cluster → **Add-ons** → enable **Cluster Autoscaler**, then set pool **min/max** under each node pool's scaling settings. It needs workload identity and a policy, so follow Oracle's add-on instructions and use the policy pattern from Phase 4, section 11.
+> **Cluster Autoscaler:** In the Console open the cluster → **Add-ons** → enable **Cluster Autoscaler**, then set pool **min/max** under each node pool's scaling settings. It needs workload identity and a policy, so follow Oracle's add-on instructions and use the policy pattern from Phase 4, section 8.
 
 ### 10.5 Network policies
 
@@ -881,7 +963,7 @@ spec:
 | LB service stuck pending or authorization error | LB subnet or NSG annotation wrong, or cross-compartment policy missing | Re-check OCIDs; follow Oracle's current OKE docs for cross-compartment network policies |
 | Drain blocked during upgrade | PDB with a single replica | Run at least 2 replicas, or relax the PDB |
 | `kubectl top` fails | Metrics Server missing | Enable or install it |
-| Event rule or alerts missing | Out of scope here | See Phase 4, section 12 |
+| Event rule or alerts missing | Out of scope here | See Phase 4, section 9 |
 
 ---
 
