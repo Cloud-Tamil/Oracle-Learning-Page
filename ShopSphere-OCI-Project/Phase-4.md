@@ -270,9 +270,7 @@ Choose **Option A (Ed25519)** by default, or **Option B (RSA 4096)** if the OCI 
 Generate a separate Ed25519 key pair:
 
 ```bash
-ssh-keygen -t ed25519 -a 100 \
-  -f ~/.ssh/shopsphere_node \
-  -C "shopsphere-node-access"
+ssh-keygen -t rsa -b 4096 -f ~/.ssh/shopsphere_node -C "shopsphere-node-access"
 ```
 
 Enter a strong **passphrase** when prompted.
