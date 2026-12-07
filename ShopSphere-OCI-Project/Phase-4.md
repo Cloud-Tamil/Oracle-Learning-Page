@@ -18,16 +18,17 @@ Everything is done **by hand** in the OCI Console and your SSH / PuTTY terminal.
 
 1. [Objective and Design](#1-objective-and-design)
 2. [Pre-flight Checks](#2-pre-flight-checks)
-3. [Create a Temporary Private Test Target](#3-create-a-temporary-private-test-target)
-4. [Verify End-to-End Bastion Jump & Network Isolation](#4-verify-end-to-end-bastion-jump--network-isolation)
-5. [Dynamic Groups and Least-Privilege Service Policies](#5-dynamic-groups-and-least-privilege-service-policies)
-6. [Verify Instance Principals (Zero Static API Keys)](#6-verify-instance-principals-zero-static-api-keys)
-7. [Workload Identity Templates for OKE Pods](#7-workload-identity-templates-for-oke-pods)
-8. [Audit and Security Alerts (OCI Events → Email)](#8-audit-and-security-alerts-oci-events--email)
-9. [Clean Up the Temporary Test Target](#9-clean-up-the-temporary-test-target)
-10. [Validation Checklist](#10-validation-checklist)
-11. [Troubleshooting](#11-troubleshooting)
-12. [Pitfalls and Hardening Checklist](#12-pitfalls-and-hardening-checklist)
+3. [SSH Key Generation (Cloud Shell / FIPS-Safe RSA) & Optional OCI Bastion Commands](#3-ssh-key-generation-cloud-shell--fips-safe-rsa--optional-oci-bastion-commands)
+4. [Create a Temporary Private Test Target](#4-create-a-temporary-private-test-target)
+5. [Verify End-to-End Bastion Jump & Network Isolation](#5-verify-end-to-end-bastion-jump--network-isolation)
+6. [Dynamic Groups and Least-Privilege Service Policies](#6-dynamic-groups-and-least-privilege-service-policies)
+7. [Verify Instance Principals (Zero Static API Keys)](#7-verify-instance-principals-zero-static-api-keys)
+8. [Workload Identity Templates for OKE Pods](#8-workload-identity-templates-for-oke-pods)
+9. [Audit and Security Alerts (OCI Events → Email)](#9-audit-and-security-alerts-oci-events--email)
+10. [Clean Up the Temporary Test Target](#10-clean-up-the-temporary-test-target)
+11. [Validation Checklist](#11-validation-checklist)
+12. [Troubleshooting](#12-troubleshooting)
+13. [Pitfalls and Hardening Checklist](#13-pitfalls-and-hardening-checklist)
 
 ---
 
@@ -87,16 +88,124 @@ Private Linux / OKE Nodes   Private OKE API           Private MySQL HeatWave
 
 ---
 
-## 3. Create a Temporary Private Test Target
+## 3. SSH Key Generation (Cloud Shell / FIPS-Safe RSA) & Optional OCI Bastion Commands
+
+If you already generated **`shopsphere-key` / `shopsphere-key.pub`** in Phase 2 (for **`shopsphere-bastion-vm`**), you can continue using it for Sections 4–5. Use this section whenever you need to generate a **FIPS-compatible RSA 4096 key pair in OCI Cloud Shell**, convert an existing PuTTY `.ppk` key to OpenSSH format, or connect through the optional **OCI Managed Bastion Service** (Phase 3, section 12).
+
+### 3.1 Generate a FIPS-Safe RSA 4096 Key Pair (OCI Cloud Shell / Linux / macOS)
+
+OCI Cloud Shell runs with **FIPS mode enabled**, which blocks `ed25519` keys. Always generate **RSA 4096-bit** keys there:
+
+```bash
+mkdir -p ~/.ssh && chmod 700 ~/.ssh
+
+# Generate an RSA 4096-bit key pair (FIPS-safe)
+ssh-keygen -t rsa -b 4096 -f ~/.ssh/shopsphere_bastion -C "shopsphere-bastion-access"
+
+# Set strict read-only owner permissions (required by SSH and Oracle OCI docs)
+chmod 400 ~/.ssh/shopsphere_bastion
+
+# Display the single-line public key to paste into OCI Console (VM or Bastion session)
+cat ~/.ssh/shopsphere_bastion.pub
+```
+
+> **Passphrase tip:** Setting a passphrase is strongly recommended for production security (enter it once per session via `ssh-agent`). For a quick temporary Cloud Shell lab session, you may press **Enter** twice to leave it blank.
+>
+> **Files created:**
+> - Private key: `~/.ssh/shopsphere_bastion` *(never share or upload this file)*
+> - Public key: `~/.ssh/shopsphere_bastion.pub` *(paste this single `ssh-rsa AAAAB3...` line when creating an OCI Bastion session or Compute instance)*
+
+### 3.2 Convert a Windows PuTTY `.ppk` Key to OpenSSH Format *(Optional)*
+
+If you created your key with **PuTTYgen** in Phase 2 and need an OpenSSH-format private key for CLI `ssh` or OCI Bastion commands:
+
+1. Open **PuTTYgen** → click **Load** → select your `.ppk` private key (enter passphrase if set).
+2. In the top menu, click **Conversions → Export OpenSSH key**.
+3. Save it as `shopsphere_bastion` (no extension) inside `~/.ssh/` and set permissions (`chmod 400 ~/.ssh/shopsphere_bastion` on Linux/macOS/WSL).
+
+### 3.3 Core Commands for OCI Managed Bastion Service *(Optional)*
+
+Use these commands **only if** you created the optional **OCI Bastion Service** (`shopspherebastion`, Phase 3, section 12) and opened a session in **Identity & Security → Bastion → `shopspherebastion` → Create session** using `~/.ssh/shopsphere_bastion.pub`. Replace `<region>` (for example `ap-mumbai-1` or `ap-osaka-1`), `<SESSION_OCID>`, and `<TARGET_PRIVATE_IP>` with your real values from the OCI Console.
+
+#### Method 1 — SSH Port Forwarding Session *(Recommended — Does Not Require Instance Plugin)*
+
+Most reliable method for any private VM, OKE node, or MySQL endpoint because it works even if the Oracle Cloud Agent **Bastion** plugin is disabled.
+
+**Step 1 — Open the tunnel in Terminal 1:**
+
+```bash
+ssh -i ~/.ssh/shopsphere_bastion \
+  -o ServerAliveInterval=60 \
+  -N -L 2222:<TARGET_PRIVATE_IP>:22 \
+  -p 22 <SESSION_OCID>@host.bastion.<region>.oci.oraclecloud.com
+```
+
+- `-N`: Do not execute a remote command (port forwarding only).
+- `-L 2222:<TARGET_PRIVATE_IP>:22`: Maps local port `2222` to port `22` on your private target VM.
+- `-o ServerAliveInterval=60`: Sends a keepalive every 60 seconds so the tunnel does not drop while idle.
+- **Expected behavior:** The cursor sits silently without a prompt — **this is normal**. Leave Terminal 1 open while working.
+
+**Step 2 — Connect to the private target VM in Terminal 2:**
+
+```bash
+# Use the private key whose public key was pasted onto the target VM
+# (shopsphere-key from Phase 2, or shopsphere_bastion if you used that key on the VM)
+ssh -i ~/.ssh/shopsphere-key -p 2222 opc@127.0.0.1
+```
+
+*(If your target VM is Ubuntu instead of Oracle Linux, replace `opc` with `ubuntu`.)*
+
+#### Method 2 — Managed SSH Session *(Requires Oracle Cloud Agent Bastion Plugin)*
+
+Use this only if your target Compute instance has **Oracle Cloud Agent → Bastion plugin** enabled and showing **Running** (wait 5–10 minutes after enabling):
+
+```bash
+ssh -i ~/.ssh/shopsphere_bastion \
+  -o ServerAliveInterval=60 \
+  -o ProxyCommand="ssh -i ~/.ssh/shopsphere_bastion -W %h:%p -p 22 <SESSION_OCID>@host.bastion.<region>.oci.oraclecloud.com" \
+  -p 22 opc@<TARGET_PRIVATE_IP>
+```
+
+### 3.4 Debugging, Keepalive & OpenSSH RSA Compatibility Fix
+
+| Need | Command / Config |
+|---|---|
+| **Verbose connection debug** *(single `-v` keeps output readable)* | `ssh -v -i ~/.ssh/shopsphere_bastion -N -L 2222:<TARGET_PRIVATE_IP>:22 -p 22 <SESSION_OCID>@host.bastion.<region>.oci.oraclecloud.com` |
+| **Prevent idle disconnects** | Add `-o ServerAliveInterval=60 -o ServerAliveCountMax=3` |
+| **Fix `no matching host key type` / `ssh-rsa` rejected on OpenSSH 8.8+ (Linux, macOS, Windows 11)** | Scope RSA compatibility strictly to OCI Bastion hosts in `~/.ssh/config` (never globally under `Host *`) |
+
+If modern OpenSSH rejects RSA keys when connecting to OCI Bastion, add this scoped block to `~/.ssh/config`:
+
+```sshconfig
+Host host.bastion.*.oci.oraclecloud.com
+  HostKeyAlgorithms +ssh-rsa
+  PubkeyAcceptedAlgorithms +ssh-rsa
+  ServerAliveInterval 60
+  ServerAliveCountMax 3
+```
+
+Then lock down `~/.ssh/config` permissions:
+
+```bash
+chmod 600 ~/.ssh/config
+```
+
+> **Older OpenSSH (< 8.5)?** If SSH reports `Bad configuration option: pubkeyacceptedalgorithms`, replace `PubkeyAcceptedAlgorithms +ssh-rsa` with `PubkeyAcceptedKeyTypes +ssh-rsa`.
+
+✅ **Verify:** Your SSH key pair exists with `chmod 400` permissions (either Phase 2 `shopsphere-key` or Cloud Shell `shopsphere_bastion`), and its single-line `.pub` key is ready to paste.
+
+---
+
+## 4. Create a Temporary Private Test Target
 
 Before launching OKE (Phase 5) and MySQL HeatWave (Phase 7), create one small **private-only** test VM (`shopsphere-private-test`) to prove:
 1. Bastion SSH jump works cleanly with zero private keys on `shopsphere-bastion-vm`.
 2. Private NAT Gateway + Service Gateway routing works.
 3. **Instance Principal** authentication works with zero stored API keys.
 
-You delete this test VM and its temporary NSG cleanly in Section 9.
+You delete this test VM and its temporary NSG cleanly in Section 10.
 
-### 3.1 Create temporary NSG (`shopsphere-test-nsg`)
+### 4.1 Create temporary NSG (`shopsphere-test-nsg`)
 
 Because Phase 3 intentionally left `shopsphere-private-sl` empty (0 rules), this NSG controls 100% of the test VM's traffic.
 
@@ -112,7 +221,7 @@ Because Phase 3 intentionally left `shopsphere-private-sl` empty (0 rules), this
 
 4. Click **Create**.
 
-### 3.2 Launch the private test VM (`shopsphere-private-test`)
+### 4.2 Launch the private test VM (`shopsphere-private-test`)
 
 1. Menu (☰) → **Compute → Instances** → set compartment to **`shopsphere-app`** → click **Create instance**.
 2. Fill in every field:
@@ -137,9 +246,9 @@ Because Phase 3 intentionally left `shopsphere-private-sl` empty (0 rules), this
 
 ---
 
-## 4. Verify End-to-End Bastion Jump & Network Isolation
+## 5. Verify End-to-End Bastion Jump & Network Isolation
 
-### 4.1 Jump from `shopsphere-bastion-vm` into `shopsphere-private-test`
+### 5.1 Jump from `shopsphere-bastion-vm` into `shopsphere-private-test`
 
 1. Log in to **`shopsphere-bastion-vm`** via SSH (`ssh shopsphere-bastion`) or **PuTTY** (with **Pageant** running and **Allow agent forwarding** checked).
 2. Confirm your forwarded key is available and test private port `22`:
@@ -157,7 +266,7 @@ ssh opc@<TEST_PRIVATE_IP>
 
 Type `yes` to trust the private host fingerprint. You are now inside `[opc@shopsphere-private-test ~]$`!
 
-### 4.2 Verify Private IP & NAT Gateway Outbound Routing
+### 5.2 Verify Private IP & NAT Gateway Outbound Routing
 
 Run inside **`shopsphere-private-test`**:
 
@@ -171,7 +280,7 @@ Expected results:
 - `ip -4 addr` shows **only** `127.0.0.1` and `10.0.2.x` (**zero public IP**).
 - `curl -4 -s https://ifconfig.me` prints your **NAT Gateway (`shopsphere-nat`) public IP** — proving private servers can reach the internet outbound while staying completely unreachable inbound.
 
-### 4.3 Negative Security Checks (Prove Isolation Works)
+### 5.3 Negative Security Checks (Prove Isolation Works)
 
 | Test | Command / Action | Expected Result |
 |---|---|---|
@@ -183,11 +292,11 @@ Expected results:
 
 ---
 
-## 5. Dynamic Groups and Least-Privilege Service Policies
+## 6. Dynamic Groups and Least-Privilege Service Policies
 
 **Dynamic groups** give **OCI compute instances and OKE worker nodes** their own identity so you never put static OCI API keys or passwords onto servers. Phase 1 already created `shopsphere-app-instances` (for `shopsphere-app`). Now create **`shopsphere-oke-nodes`** and attach least-privilege service policies.
 
-### 5.1 Create Dynamic Group `shopsphere-oke-nodes`
+### 6.1 Create Dynamic Group `shopsphere-oke-nodes`
 
 1. Menu (☰) → **Identity & Security → Domains** → click your identity domain → **Dynamic groups → Create dynamic group**.
 2. Enter:
@@ -206,7 +315,7 @@ ANY {
 
 > Include both `shopsphere-app` and `shopsphere-platform` so our test VM (now) and OKE worker nodes (Phase 5) are both matched cleanly.
 
-### 5.2 Create Service Access Policy (`shopsphere-service-access`)
+### 6.2 Create Service Access Policy (`shopsphere-service-access`)
 
 1. Menu (☰) → **Identity & Security → Policies**.
 2. Set the compartment filter to **`root`** (tenancy).
@@ -232,11 +341,11 @@ Allow dynamic-group shopsphere-app-instances to read secret-bundles in compartme
 
 ---
 
-## 6. Verify Instance Principals (Zero Static API Keys)
+## 7. Verify Instance Principals (Zero Static API Keys)
 
 **What it is:** A compute instance calls OCI APIs using short-lived X.509 certificates automatically rotated by OCI's local metadata service (`169.254.169.254`). Zero `~/.oci/config` files and zero API keys on disk.
 
-### 6.1 Run Positive & Negative Instance Principal Tests
+### 7.1 Run Positive & Negative Instance Principal Tests
 
 Inside your SSH session on **`shopsphere-private-test`**, install the Oracle Linux 9 OCI CLI (travels privately over **`shopsphere-sgw`**) and run both tests:
 
@@ -266,11 +375,11 @@ Expected results:
 
 ---
 
-## 7. Workload Identity Templates for OKE Pods
+## 8. Workload Identity Templates for OKE Pods
 
 **What it is:** Instead of granting an entire OKE worker node access to Vault secrets or Object Storage buckets (which every pod on that node would inherit), **OKE Workload Identity** scopes an IAM policy strictly to one **Cluster OCID + Namespace + Kubernetes ServiceAccount**.
 
-### 7.1 Requirements
+### 8.1 Requirements
 
 | Requirement | Detail |
 |---|---|
@@ -278,7 +387,7 @@ Expected results:
 | Identity Triple | `request.principal.cluster_id` + `request.principal.namespace` + `request.principal.service_account` |
 | Dynamic Group Needed? | **No** — Workload Identity uses `Allow any-user ... where all { request.principal.type = 'workload', ... }` |
 
-### 7.2 Save Policy Templates (Applied in Phases 7, 9, and 11)
+### 8.2 Save Policy Templates (Applied in Phases 7, 9, and 11)
 
 Because `shopsphere-oke-cluster` is created in Phase 5, save these ready-to-use policies in `~/shopsphere-oci/docs/workload-identity-template.txt`:
 
@@ -303,7 +412,7 @@ Allow any-user to read secret-family in compartment Shopsphere:shopsphere-securi
   }
 ```
 
-### 7.3 Identity Decision Matrix
+### 8.3 Identity Decision Matrix
 
 | Who / What Needs OCI Access | Correct Mechanism |
 |---|---|
@@ -317,15 +426,15 @@ Allow any-user to read secret-family in compartment Shopsphere:shopsphere-securi
 
 ---
 
-## 8. Audit and Security Alerts (OCI Events → Email)
+## 9. Audit and Security Alerts (OCI Events → Email)
 
-### 8.1 Inspect OCI Audit Logs
+### 9.1 Inspect OCI Audit Logs
 
 1. Menu (☰) → **Observability & Management → Audit**.
 2. Select compartment **`shopsphere-app`** (or **`shopsphere-network`**), set time range to the last hour, and click **Search**.
 3. Confirm you see your recent `LaunchInstance` and `CreateNetworkSecurityGroup` events with **user OCID**, **source IP**, and **timestamp**.
 
-### 8.2 Create Security Change Alert Rule (`shopsphere-security-changes`)
+### 9.2 Create Security Change Alert Rule (`shopsphere-security-changes`)
 
 > **Critical OCI Compartment Rule:** An OCI Events rule only sees events inside **its own compartment and child compartments**. Create this rule in **`Shopsphere`** (parent compartment) so it monitors **all 5 child compartments** (`network`, `security`, `platform`, `app`, `data`), and route notifications to **`shopsphere-alerts`** in `shopsphere-security`. **Do NOT create the rule in `shopsphere-security`** or it will silently miss network and compute events!
 
@@ -343,15 +452,15 @@ Allow any-user to read secret-family in compartment Shopsphere:shopsphere-securi
    - **Topic:** `shopsphere-alerts`
 6. Click **Create rule**.
 
-### 8.3 Test the Alert Immediately
+### 9.3 Test the Alert Immediately
 
-Proceed to **Section 9** and terminate `shopsphere-private-test` — within **1–2 minutes**, confirm an `Instance - Terminate End` email alert arrives in your inbox from `shopsphere-alerts`!
+Proceed to **Section 10** and terminate `shopsphere-private-test` — within **1–2 minutes**, confirm an `Instance - Terminate End` email alert arrives in your inbox from `shopsphere-alerts`!
 
 ✅ **Verify:** `shopsphere-security-changes` is **Active** in compartment **`Shopsphere`**, and terminating the test VM delivers an email alert.
 
 ---
 
-## 9. Clean Up the Temporary Test Target
+## 10. Clean Up the Temporary Test Target
 
 Clean up the temporary test resources now so you avoid idle compute charges and keep your VCN clean before Phase 5 (OKE):
 
@@ -366,7 +475,7 @@ Clean up the temporary test resources now so you avoid idle compute charges and 
 
 ---
 
-## 10. Validation Checklist
+## 11. Validation Checklist
 
 | # | Check | Done |
 |---|---|---|
@@ -383,10 +492,12 @@ Clean up the temporary test resources now so you avoid idle compute charges and 
 
 ---
 
-## 11. Troubleshooting
+## 12. Troubleshooting
 
 | Symptom | Likely Cause | Fix |
 |---|---|---|
+| `ssh-keygen -t ed25519` fails in OCI Cloud Shell | Cloud Shell runs with **FIPS mode enabled**, which blocks Ed25519 | Generate an RSA 4096-bit key instead (`ssh-keygen -t rsa -b 4096 -f ~/.ssh/shopsphere_bastion`) and run `chmod 400 ~/.ssh/shopsphere_bastion` (Section 3.1) |
+| OCI Bastion SSH fails with `no matching host key type` or rejects RSA key | Modern OpenSSH (8.8+) disables `ssh-rsa` by default | Add the scoped `Host host.bastion.*.oci.oraclecloud.com` block with `HostKeyAlgorithms +ssh-rsa` and `PubkeyAcceptedAlgorithms +ssh-rsa` in `~/.ssh/config` (Section 3.4) |
 | Jump from `shopsphere-bastion-vm` to `shopsphere-private-test` times out | Missing Ingress rule on `shopsphere-test-nsg` (Source NSG `shopsphere-bastion-nsg` TCP `22`) or missing Egress `10.0.0.0/16` TCP `22` on `shopsphere-bastion-nsg` | Verify both NSG rules and confirm `shopsphere-test-nsg` is attached to `shopsphere-private-test`'s Primary VNIC |
 | Jump prints `Permission denied (publickey)` | Agent forwarding not active, or wrong public key pasted on `shopsphere-private-test` | Run `ssh-add -l` inside `shopsphere-bastion-vm` (must show key); verify `shopsphere-key.pub` was pasted during VM creation |
 | `curl -4 https://ifconfig.me` times out on private VM | Missing `0.0.0.0/0` TCP `443` Egress rule on `shopsphere-test-nsg` or missing NAT route in `shopsphere-private-rt` | Verify `shopsphere-test-nsg` Egress rules and `shopsphere-private-rt` routes (`0.0.0.0/0 → shopsphere-nat`) |
@@ -396,7 +507,7 @@ Clean up the temporary test resources now so you avoid idle compute charges and 
 
 ---
 
-## 12. Pitfalls and Hardening Checklist
+## 13. Pitfalls and Hardening Checklist
 
 ### Pitfalls
 
