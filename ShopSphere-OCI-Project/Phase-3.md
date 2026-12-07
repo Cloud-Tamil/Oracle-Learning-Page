@@ -462,7 +462,7 @@ The managed **Bastion service** gives time-limited SSH or port-forwarding sessio
 
 ✅ **Verify:** Bastion state is **Active** and the allowlist contains only your IP.
 
-<img width="1910" height="758" alt="image" src="https://github.com/user-attachments/assets/7a52d63c-cae4-4284-a634-f7c90822c72d" />
+<img width="1913" height="806" alt="image" src="https://github.com/user-attachments/assets/4f30e875-8338-46f4-be1f-803f4876a722" />
 
 ---
 
