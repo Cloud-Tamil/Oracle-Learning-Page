@@ -20,7 +20,7 @@ Build **one simple, hardened Linux Bastion (Jump) Server (`shopsphere-bastion-vm
 5. [Create VCN, Internet Gateway, Public Route Table, Locked-Down Security List & Bastion Subnet](#5-create-vcn-internet-gateway-public-route-table-locked-down-security-list--bastion-subnet)
 6. [Create Bastion NSG (`shopsphere-bastion-nsg`) & Firewall Rules](#6-create-bastion-nsg-shopsphere-bastion-nsg--firewall-rules)
 7. [Create the Linux Bastion Server (`shopsphere-bastion-vm`)](#7-create-the-linux-bastion-server-shopsphere-bastion-vm)
-8. [Step-by-Step SSH Access to `shopsphere-bastion-vm` (OpenSSH & PuTTY)](#8-step-by-step-ssh-access-to-shopsphere-bastion-vm-openssh--putty)
+8. [Step-by-Step SSH Access to `shopsphere-bastion-vm` (PuTTY & OpenSSH)](#8-step-by-step-ssh-access-to-shopsphere-bastion-vm-putty--openssh)
 9. [Access Every Remaining Private Server Through This Bastion via SSH](#9-access-every-remaining-private-server-through-this-bastion-via-ssh)
 10. [Validation Checklist](#10-validation-checklist)
 11. [Troubleshooting](#11-troubleshooting)
@@ -57,7 +57,7 @@ Your Laptop (Windows PowerShell / Linux / macOS / PuTTY)
 
 | Step | Resource / Action | Where | Why This Order Matters |
 |---|---|---|---|
-| **1st** | Generate `shopsphere-key` + `shopsphere-key.pub` & note `<YOUR_IPV4>` | Your Laptop | Needed before creating NSG rules and launching the Bastion VM |
+| **1st** | Generate `shopsphere-key.ppk` + single-line `shopsphere-key.pub` in PuTTYgen & note `<YOUR_IPV4>` | Your Laptop | Needed before creating NSG rules and launching the Bastion VM |
 | **2nd** | Verify `shopsphere-network` compartment | OCI Console | Target compartment for VCN, subnet, NSG, and Bastion VM |
 | **3rd** | Create `shopsphere-vcn` (`10.0.0.0/16`, DNS `shopsphere`) | OCI Console | Parent network for gateways, route table, subnet, and NSG |
 | **4th** | Create `shopsphere-igw`, `shopsphere-public-rt`, empty `shopsphere-public-sl` | OCI Console | Must exist before creating `shopsphere-bastion-subnet` |
@@ -83,11 +83,43 @@ Your Laptop (Windows PowerShell / Linux / macOS / PuTTY)
 
 ## 3. Generate SSH Keys & Record Your Public IPv4
 
-Create **one** RSA 4096 SSH key pair on your laptop. You will paste its public key (`shopsphere-key.pub`) into **`shopsphere-bastion-vm`** and into **every remaining private server** you create later.
+Create **one** RSA 4096 SSH key pair on your local Windows machine using **PuTTYgen**. You will use **`shopsphere-key.ppk`** inside **PuTTY & Pageant** on your laptop, and paste the single-line OpenSSH public key (**`shopsphere-key.pub`**) into **`shopsphere-bastion-vm`** and every remaining private server you create later.
 
-### 3.1 Generate the SSH key pair (Works on Windows PowerShell, Git Bash, Linux & macOS)
+### 3.1 Generate the SSH Key Pair with PuTTYgen (Recommended for Windows PuTTY)
 
-Run these commands on your **laptop**:
+1. Install the latest **64-bit PuTTY suite** (`putty.exe`, `puttygen.exe`, `pageant.exe`) from <https://www.putty.org/>.
+2. Open **PuTTYgen** from the Windows Start Menu.
+3. At the bottom under **Parameters**:
+   - **Type of key to generate:** Select **RSA**
+   - **Number of bits in a generated key:** Enter **`4096`**
+4. Click **Generate** and move your mouse randomly over the blank area until the green bar finishes.
+5. Set **Key comment:** `shopsphere-bastion-key`.
+6. Enter a strong **Key passphrase** and **Confirm passphrase** *(Pageant caches it so you only type it once per session)*.
+7. **Save your PuTTY Private Key (`.ppk`):**
+   - Create the folder `C:\Users\<YourName>\.ssh\` if it does not already exist.
+   - Click **Save private key** → save as **`C:\Users\<YourName>\.ssh\shopsphere-key.ppk`**. *(Never copy or share this file!)*
+8. **Save your Single-Line OCI Public Key (`shopsphere-key.pub`) — CRITICAL STEP:**
+   - **Do NOT click PuTTYgen's "Save public key" button** — that saves a multi-line SSH2 file (`---- BEGIN SSH2 PUBLIC KEY ----`) which OCI Console rejects.
+   - Instead, click inside the top box labeled **"Public key for pasting into OpenSSH authorized_keys file:"** → press **Ctrl+A**, then **Ctrl+C**.
+   - Open **Notepad** → press **Ctrl+V** → confirm it is **one single line** starting with `ssh-rsa AAAAB3Nza...` and ending with `shopsphere-bastion-key`.
+   - Click **File → Save As** → change **Save as type** to **All Files (`*.*`)** → save as **`C:\Users\<YourName>\.ssh\shopsphere-key.pub`**.
+9. *(Optional)* If you also want an OpenSSH-format private key for PowerShell/Git Bash later: in PuTTYgen click **Conversions → Export OpenSSH key** → save as `C:\Users\<YourName>\.ssh\shopsphere-key`.
+
+> **Key files summary on your local machine:**
+> - **`shopsphere-key.ppk`** — PuTTY **PRIVATE key** loaded into **PuTTY & Pageant** *(stays strictly on your laptop)*.
+> - **`shopsphere-key.pub`** — Single-line OpenSSH **PUBLIC key** (`ssh-rsa AAAAB3Nza...`) pasted into **OCI Console**.
+
+### 3.2 Alternative: Generate Keys via OpenSSH Terminal & Convert to `.ppk`
+
+*(Skip this section if you already generated `shopsphere-key.ppk` and `shopsphere-key.pub` with PuTTYgen in 3.1.)*
+
+**Windows PowerShell:**
+
+```powershell
+New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.ssh" | Out-Null
+ssh-keygen -t rsa -b 4096 -f "$env:USERPROFILE\.ssh\shopsphere-key" -C "shopsphere-bastion-key"
+icacls "$env:USERPROFILE\.ssh\shopsphere-key" /inheritance:r /grant:r "$($env:USERNAME):R"
+```
 
 **Linux / macOS / Git Bash:**
 
@@ -98,41 +130,35 @@ chmod 600 ~/.ssh/shopsphere-key
 chmod 644 ~/.ssh/shopsphere-key.pub
 ```
 
-**Windows PowerShell:**
+**Convert to `.ppk` for PuTTY:** Open **PuTTYgen** → click **Load** → set file filter to **All Files (`*.*`)** → select `C:\Users\<YourName>\.ssh\shopsphere-key` → enter passphrase → click **Save private key** → save as `C:\Users\<YourName>\.ssh\shopsphere-key.ppk`.
+
+### 3.3 Record Your Local Machine's Public IPv4 Address
+
+Run one of these on your local machine *(note: in Windows PowerShell, use `curl.exe` instead of `curl`)*:
+
+**Windows Command Prompt (CMD) or PowerShell:**
 
 ```powershell
-New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.ssh" | Out-Null
-ssh-keygen -t rsa -b 4096 -f "$env:USERPROFILE\.ssh\shopsphere-key" -C "shopsphere-bastion-key"
-icacls "$env:USERPROFILE\.ssh\shopsphere-key" /inheritance:r /grant:r "$($env:USERNAME):R"
+curl.exe -4 -s https://ifconfig.me
 ```
 
-- Enter a **strong passphrase** when prompted (`ssh-agent` / Pageant caches it so you only type it once per session).
-- This creates two files:
-  - **`shopsphere-key`** — your **PRIVATE key** *(never copy or share this file!)*.
-  - **`shopsphere-key.pub`** — your single-line **PUBLIC key** starting with `ssh-rsa AAAAB3Nza...` *(this is what you paste in OCI Console)*.
+**PowerShell native fallback:**
 
-### 3.2 Optional: Create `.ppk` file if you prefer PuTTY on Windows
+```powershell
+(Invoke-RestMethod -Uri https://api.ipify.org)
+```
 
-*(Skip if using built-in `ssh` in PowerShell / Git Bash / Linux / macOS.)*
-
-1. Open **PuTTYgen** → click **Load** → change filter to **All Files (`*.*`)** → select `C:\Users\<YourName>\.ssh\shopsphere-key` → enter your passphrase.
-2. Click **Save private key** → save as `C:\Users\<YourName>\.ssh\shopsphere-key.ppk`.
-
-> **Important:** Always paste `shopsphere-key.pub` (single line starting with `ssh-rsa `) into OCI Console — **never** paste `.ppk` or PuTTYgen's multi-line SSH2 public key file.
-
-### 3.3 Record your laptop's Public IPv4 address
-
-Run in **PowerShell / CMD / Terminal**:
+**Git Bash / Linux / macOS:**
 
 ```bash
 curl -4 -s https://ifconfig.me
 ```
 
-Write down the IPv4 address (example: `49.207.12.34`) as **`<YOUR_IPV4>`**.
+Write down the **IPv4 address** (example: `49.207.12.34` — must be 4 numbers separated by dots, **not** an IPv6 address) as **`<YOUR_IPV4>`**.
 
-> **Dynamic home IP tip:** If your internet router restarts and your public IP changes later, run `curl -4 -s https://ifconfig.me` again and update NSG Rule #1 with your new `<YOUR_IPV4>/32`.
+> **Dynamic home IP tip:** If your internet router restarts and your public IP changes later, run `curl.exe -4 -s https://ifconfig.me` again and update NSG Rule #1 with your new `<YOUR_IPV4>/32`.
 
-✅ **Verify:** Display your public key (`cat ~/.ssh/shopsphere-key.pub` or `Get-Content "$env:USERPROFILE\.ssh\shopsphere-key.pub"`) — it must be **one single line** starting with `ssh-rsa `, and you have `<YOUR_IPV4>` saved.
+✅ **Verify:** Confirm `C:\Users\<YourName>\.ssh\shopsphere-key.ppk` exists for PuTTY, open `shopsphere-key.pub` in Notepad (or run `Get-Content "$env:USERPROFILE\.ssh\shopsphere-key.pub"`) to confirm it is **one single line** starting with `ssh-rsa `, and confirm `<YOUR_IPV4>` is saved.
 
 ---
 
@@ -277,11 +303,43 @@ And on **every remaining private server's NSG**, verify **1 Ingress rule** with 
 
 ---
 
-## 8. Step-by-Step SSH Access to `shopsphere-bastion-vm` (OpenSSH & PuTTY)
+## 8. Step-by-Step SSH Access to `shopsphere-bastion-vm` (PuTTY & OpenSSH)
 
-Choose **Option A (Direct SSH Terminal — fastest, works everywhere)** OR **Option B (Windows PuTTY + Pageant)**. Both use **SSH Agent Forwarding** so your private key stays **only on your laptop** and is never copied to the Bastion server.
+Use **Option A (Windows PuTTY + Pageant — recommended for Windows local machines)** OR **Option B (Direct OpenSSH Terminal)**. Both use **SSH Agent Forwarding** so your private key stays **only on your laptop** and is never copied to the Bastion server.
 
-### 8.1 Option A (Recommended): Direct SSH via Terminal (PowerShell / Git Bash / Linux / macOS)
+### 8.1 Option A (Recommended): Windows PuTTY + Pageant
+
+**Step 1 — Load `shopsphere-key.ppk` into Pageant (required for jumping to private servers):**
+
+1. Open **Pageant** from the Windows Start Menu *(look in the bottom-right Windows taskbar tray `^` for the small computer-with-hat icon)*.
+2. Right-click the **Pageant** tray icon → **Add Key** → select `C:\Users\<YourName>\.ssh\shopsphere-key.ppk` → enter your passphrase → click **OK**.
+3. Right-click **Pageant → View Keys** and confirm `ssh-rsa 4096 ... shopsphere-bastion-key` appears in the list.
+
+**Step 2 — Configure, Save, and Connect in PuTTY:**
+
+1. Open **PuTTY** → **Session**:
+   - **Host Name (or IP address):** `<BASTION_PUBLIC_IP>`
+   - **Port:** `22`
+   - **Connection type:** `SSH`
+2. In the left sidebar, go to **Connection → Data**:
+   - **Auto-login username:** `opc` *(if you selected Oracle Linux 9)* or `ubuntu` *(if you selected Ubuntu 24.04)*.
+3. Go to **Connection → SSH → Auth → Credentials** *(on older PuTTY versions: **Connection → SSH → Auth**)*:
+   - Click **Browse...** next to **Private key file for authentication** and select `C:\Users\<YourName>\.ssh\shopsphere-key.ppk`.
+4. Go to **Connection → SSH → Auth**:
+   - ✅ Check **Allow agent forwarding** *(lets you SSH from Bastion into private OKE/DB servers using Pageant without storing any key on the Bastion)*.
+5. Go to **Connection**:
+   - Set **Seconds between keepalives (0 to turn off):** `60`
+   - ✅ Check **Enable TCP keepalives (SO_KEEPALIVE option)**.
+6. Click **Session** at the top of the left sidebar:
+   - Under **Saved Sessions**, enter `shopsphere-bastion` and click **Save**.
+   - Click **Open**.
+7. On first login, click **Accept** on the **PuTTY Security Alert** (server host key prompt). You are now connected to `shopsphere-bastion-vm`!
+
+> **Next time you connect:** Just open **Pageant** (add `shopsphere-key.ppk`), open **PuTTY**, double-click **`shopsphere-bastion`**, and you are straight in.
+
+---
+
+### 8.2 Option B: Direct OpenSSH Terminal (PowerShell / Git Bash / Linux / macOS)
 
 **Step 1 — Start `ssh-agent` and load your private key on your laptop:**
 
@@ -330,24 +388,6 @@ Host shopsphere-bastion
 ```
 
 *(Change `User opc` to `User ubuntu` if you chose Ubuntu 24.04.)*
-
----
-
-### 8.2 Option B: Windows PuTTY + Pageant
-
-**Step 1 — Load `shopsphere-key.ppk` into Pageant:**
-
-1. Open **Pageant** from the Windows Start Menu *(look in the bottom-right taskbar tray `^` for the computer-with-hat icon)*.
-2. Right-click **Pageant** → **Add Key** → select `shopsphere-key.ppk` → enter your passphrase → **OK**.
-
-**Step 2 — Configure and connect in PuTTY:**
-
-1. Open **PuTTY** → **Session**:
-   - **Host Name:** `opc@<BASTION_PUBLIC_IP>` *(or `ubuntu@<BASTION_PUBLIC_IP>`)* | **Port:** `22` | **Connection type:** `SSH`
-2. **Connection → SSH → Auth → Credentials** *(older PuTTY: **Auth**)* → browse to `shopsphere-key.ppk`.
-3. **Connection → SSH → Auth** → ✅ check **Allow agent forwarding**.
-4. **Connection** → set **Seconds between keepalives** to `60`.
-5. Return to **Session** → **Saved Sessions:** `shopsphere-bastion` → click **Save** → click **Open** → click **Accept**.
 
 ---
 
@@ -470,12 +510,13 @@ scp ./app.yaml worker-1:/tmp/
 
 | SSH / PuTTY Error | Exact Cause & Fix |
 |---|---|
-| **`Connection timed out`** | 1. Your public IP changed — run `curl -4 -s https://ifconfig.me` and update NSG Rule #1 to your new `<YOUR_IPV4>/32`.<br>2. Confirm `shopsphere-bastion-subnet` uses `shopsphere-public-rt` (`0.0.0.0/0 → shopsphere-igw`).<br>3. Confirm `shopsphere-bastion-nsg` is attached to `shopsphere-bastion-vm`'s Primary VNIC.<br>4. If office/college Wi-Fi blocks outbound port `22`, test on a mobile hotspot and update `<YOUR_IPV4>/32`. |
-| **`WARNING: UNPROTECTED PRIVATE KEY FILE!`** | Private key permissions are too open.<br>• Linux/macOS/Git Bash: `chmod 600 ~/.ssh/shopsphere-key`<br>• Windows PowerShell: `icacls "$env:USERPROFILE\.ssh\shopsphere-key" /inheritance:r /grant:r "$($env:USERNAME):R"` |
-| **`Permission denied (publickey)`** or **`Server refused our key`** | 1. Wrong username: use **`opc`** for Oracle Linux or **`ubuntu`** for Ubuntu.<br>2. Wrong public key pasted in OCI Console: must be the single line starting with `ssh-rsa AAAAB3...` from `shopsphere-key.pub`.<br>3. On older Linux images with modern OpenSSH, retry with `-o PubkeyAcceptedAlgorithms=+ssh-rsa`. |
-| **`ssh-add -l` fails inside Bastion or jump says `Permission denied (publickey)`** | 1. Load your key into `ssh-agent` (`ssh-add ~/.ssh/shopsphere-key`) or **Pageant** (`shopsphere-key.ppk`) on your laptop.<br>2. Reconnect with **`-A`** (`ForwardAgent yes`) or PuTTY **Allow agent forwarding** checked.<br>3. Confirm the target private server has the same `shopsphere-key.pub`. |
+| **`Connection timed out`** | 1. Your public IP changed — run `curl.exe -4 -s https://ifconfig.me` (Windows) or `curl -4 -s https://ifconfig.me` (Linux/macOS) and update NSG Rule #1 to your new `<YOUR_IPV4>/32`.<br>2. Confirm `shopsphere-bastion-subnet` uses `shopsphere-public-rt` (`0.0.0.0/0 → shopsphere-igw`).<br>3. Confirm `shopsphere-bastion-nsg` is attached to `shopsphere-bastion-vm`'s Primary VNIC.<br>4. If office/college Wi-Fi blocks outbound port `22`, test on a mobile hotspot and update `<YOUR_IPV4>/32`. |
+| **`Unable to use key file (OpenSSH SSH-2 private key)`** (PuTTY) | You selected an OpenSSH private key instead of a `.ppk` file. In **PuTTY → Connection → SSH → Auth → Credentials**, select **`shopsphere-key.ppk`** saved from PuTTYgen. |
+| **`Disconnected: No supported authentication methods available`** or **`Server refused our key`** | 1. Wrong username: set **Auto-login username** to **`opc`** for Oracle Linux 9 or **`ubuntu`** for Ubuntu 24.04.<br>2. Wrong public key pasted in OCI Console: you must paste the **single line** starting with `ssh-rsa AAAAB3...` from PuTTYgen's top box (`shopsphere-key.pub`) — **never** the multi-line file from PuTTYgen's *Save public key* button.<br>3. Make sure `shopsphere-key.ppk` belongs to the exact same key pair whose public key you pasted into OCI Console. |
+| **`WARNING: UNPROTECTED PRIVATE KEY FILE!`** (OpenSSH) | Private key permissions are too open.<br>• Linux/macOS/Git Bash: `chmod 600 ~/.ssh/shopsphere-key`<br>• Windows PowerShell: `icacls "$env:USERPROFILE\.ssh\shopsphere-key" /inheritance:r /grant:r "$($env:USERNAME):R"` |
+| **`ssh-add -l` fails inside Bastion or jump says `Permission denied (publickey)`** | 1. Open **Pageant** on Windows and verify `shopsphere-key.ppk` is loaded (**View Keys**), or load into `ssh-agent` (`ssh-add ~/.ssh/shopsphere-key`).<br>2. Reconnect with PuTTY **Allow agent forwarding** checked (and click **Save** on your session!) or OpenSSH **`-A`**.<br>3. Confirm the target private server has the same `shopsphere-key.pub`. |
 | **Jump from Bastion to private server hangs / times out** | 1. Target NSG missing **Ingress** from Source NSG **`shopsphere-bastion-nsg`** TCP `22`.<br>2. `shopsphere-bastion-nsg` missing Rule #2 (**Egress** CIDR `10.0.0.0/16` TCP `22`). |
-| **Session disconnects when idle** | Add `ServerAliveInterval 60` in `~/.ssh/config` (or **Seconds between keepalives: `60`** in PuTTY) and work inside `tmux new -As bastion`. |
+| **Session disconnects when idle** | In PuTTY set **Connection → Seconds between keepalives: `60`** and check **Enable TCP keepalives** (or `ServerAliveInterval 60` in `~/.ssh/config`), and work inside `tmux new -As bastion`. |
 | **`dnf` or `apt` fails inside `shopsphere-bastion-vm`** | Verify `shopsphere-bastion-nsg` has Egress Rules #3 (`0.0.0.0/0` TCP `443`) and #4 (`0.0.0.0/0` TCP `80`). |
 
 ---
