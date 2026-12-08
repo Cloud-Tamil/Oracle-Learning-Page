@@ -1,6 +1,6 @@
 # Phase 5 (Manual) – OKE Kubernetes Cluster & Node Pools
 
-Build a private, production-style **Oracle Kubernetes Engine (OKE)** cluster for **ShopSphere** on the network from Phase 3, administered securely through the bastion from Phase 4. Everything is done **by hand** in the OCI Console and a terminal.
+Build a private, production-style **Oracle Kubernetes Engine (OKE)** cluster for **ShopSphere** on the network from Phase 3, administered securely through **`shopsphere-bastion-vm`** from **Phase 2** (with Workload Identity & governance from Phase 4). Everything is done **by hand** in the OCI Console and a terminal.
 
 > **Builds on Phases 1–4.**
 > - **Compartments:** the cluster and both node pools go in **`shopsphere-platform`**. The VCN and subnets stay in `shopsphere-network`.
@@ -69,8 +69,8 @@ shopsphere-oke-cluster  (Enhanced, private API endpoint)
 
 | Common statement | Better picture |
 |---|---|
-| "Compartment `shopsphere-prod`" | This project uses `shopsphere-platform` for the cluster, `shopsphere-network` for the VCN |
-| "Phase 4 built the VCN" | The VCN came from **Phase 3**; Phase 4 was the bastion |
+| "Compartment `shopsphere-dev` or `shopsphere-prod`" | This project uses **`shopsphere-platform`** for the cluster & pools, and **`shopsphere-network`** for `shopsphere-vcn` |
+| "Phase 4 built the VCN / Bastion" | **Phase 2** created `shopsphere-vcn` & `shopsphere-bastion-vm`, **Phase 3** finished the private subnets & NSGs, and **Phase 4** configured Access Governance & Workload Identity |
 | "OKE auto-creates NSGs in Custom Create" | In **Custom Create** you choose your own subnets and NSGs. Auto-creation is a **Quick Create** behavior |
 | "CoreDNS and kube-proxy run on the system pool" | They run **wherever the scheduler places them**. Pinning needs labels, selectors or taints |
 | "Enhanced is free like Basic" | Enhanced clusters carry a **control plane charge per cluster-hour**. Check current pricing against your budget |
@@ -108,12 +108,12 @@ docker buildx build --platform linux/amd64,linux/arm64 -t <registry>/<image>:<ta
 | NSG rules from Phase 3 present | Worker 12, API 7, LB 4 rules |
 | Bastion NSG rules ready (Phase 2 & 3) | `shopsphere-bastion-nsg` has Egress TCP `6443` → `shopsphere-oke-api-nsg` & TCP `22` → `shopsphere-oke-worker-nsg` (and both target NSGs allow Ingress from `shopsphere-bastion-nsg`) |
 | Compartment `shopsphere-platform` **Active** | Identity & Security → Compartments |
-| Service limits adequate | Governance → **Limits, Quotas and Usage** (check your chosen shape and OKE cluster count) |
+| Service limits & compute shapes checked | Governance → **Limits, Quotas and Usage**, AND open **Compute → Instances → Create Instance → Change Shape** *(do **not** click Create)* to verify available shapes (`VM.Standard.E4.Flex`, `VM.Standard.E5.Flex`, or `VM.Standard.A1.Flex`) in your region/AD before creating node pools |
 | OCI Console access & region | Signed into OCI Console in your target region with compartment **`shopsphere-platform`** accessible |
 | SSH key ready (Phase 2) | Single-line `ssh-rsa ...` public key saved in **`shopsphere-key.pub`** (from PuTTYgen in Phase 2, section 3.1) |
 | Budget headroom | Phase 1 budget vs expected cluster cost |
 
-✅ **Verify:** Region selector shows your chosen region, you can open `shopsphere-platform`, and limits show room for the shape and nodes you plan.
+✅ **Verify:** Region selector shows your chosen region, you can open `shopsphere-platform`, and both service limits and available VM shapes are confirmed.
 
 ---
 
@@ -234,7 +234,7 @@ When status turns **Active**, open the cluster details page and copy these two v
 - **OCID** → save as `CLUSTER_OCID`
 - **Private endpoint** (e.g. `10.0.3.x:6443` — copy just the IP `10.0.3.x`) → save as `API_PRIVATE_IP`
 
-> The Kubernetes control plane is managed by Oracle. You never SSH to the control plane — you connect `kubectl` to `API_PRIVATE_IP:6443` through `shopspherebastion` in Section 7.
+> The Kubernetes control plane is managed by Oracle. You never SSH to the control plane — you connect `kubectl` directly to `API_PRIVATE_IP:6443` from **`shopsphere-bastion-vm`** (via PuTTY) in Section 7.
 
 ✅ **Verify:** Cluster status is **Active**, Type is **Enhanced**, Private Endpoint shows an IP in `10.0.3.0/24`, Public Endpoint is **None**, and API NSG shows `shopsphere-oke-api-nsg`.
 
@@ -300,10 +300,12 @@ Fill in these exact fields from top to bottom:
 
 | Field | Exact Value to Select | Important Rule |
 |---|---|---|
-| **Shape** | `VM.Standard.E4.Flex` *(x86)* **or** `VM.Standard.A1.Flex` *(ARM Always Free)* | Match your Section 1.5 decision — **you must use this exact same CPU architecture in Section 6** |
+| **Shape** | `VM.Standard.E4.Flex` or `VM.Standard.E5.Flex` *(x86)* **or** `VM.Standard.A1.Flex` *(ARM Always Free)* | Match your Section 1.5 decision — **you must use this exact same CPU architecture in Section 6** |
 | **OCPUs & Memory** | **`1` OCPU, `8` GB RAM** *(dev / learning)* or **`2` OCPUs, `16` GB RAM** *(prod)* | Small footprint is plenty for CoreDNS, kube-proxy, and Metrics Server |
-| **Image** | Click **Change image** → pick the newest **Oracle Linux OKE** image (`Oracle-Linux-8.x-...-OKE-1.xx.x`) | Must match your **CPU architecture** (`x86_64` for E4, `aarch64` for A1) and **exact cluster Kubernetes version**. **Never** pick a generic Oracle Linux VM image |
+| **Image** | Click **Change image** → pick the newest **Oracle Linux OKE** image (`Oracle-Linux-8.x-...-OKE-1.xx.x`) | Must match your **CPU architecture** (`x86_64` for E4/E5, `aarch64` for A1) and **exact cluster Kubernetes version**. **Never** pick a generic Oracle Linux VM image |
 | **Boot volume** | Leave default (~50 GB) | Keep custom boot volume unchecked unless needed |
+
+> **If you hit `Out of Host Capacity`:** (1) try another available Flex shape (`E5.Flex`, `E4.Flex`, or `A1.Flex`), (2) leave **Fault domains** blank so OCI auto-places across FD-1/2/3, (3) try another AD if your region has multiple ADs, or (4) start with `1` OCPU / `8` GB RAM and scale later.
 
 ---
 
@@ -397,7 +399,7 @@ Fill in these exact fields from top to bottom:
 
 | Field | Exact Value to Select | Important Rule |
 |---|---|---|
-| **Shape** | **Exact same CPU architecture as `shopsphere-system-pool`** (`VM.Standard.E4.Flex` for x86 **or** `VM.Standard.A1.Flex` for ARM Always Free) | **Never mix x86 and ARM** unless every image is multi-arch |
+| **Shape** | **Exact same CPU architecture as `shopsphere-system-pool`** (`VM.Standard.E4.Flex` / `VM.Standard.E5.Flex` for x86 **or** `VM.Standard.A1.Flex` for ARM Always Free) | **Never mix x86 and ARM** unless every image is multi-arch |
 | **OCPUs & Memory** | **`2` OCPUs, `16` GB RAM** *(recommended for 7 microservices)* — or **`1` OCPU, `8` GB RAM** *(if staying inside smaller Free Tier quota)* | Application pool needs more RAM/CPU than the system pool |
 | **Image** | Click **Change image** → pick the **exact same Oracle Linux OKE image** used in Section 5 (`Oracle-Linux-8.x-...-OKE-1.xx.x`) | Must match both your **CPU architecture** (`x86_64` or `aarch64`) and **exact cluster Kubernetes version**. **Never** pick a generic Oracle Linux VM image |
 | **Boot volume** | Leave default (~50 GB) | Keep custom boot volume unchecked unless needed |
@@ -462,41 +464,40 @@ oci --version
 
 > `kubectl` should be within one minor version of the cluster. If snap lags behind, install `kubectl` from the Kubernetes release site instead.
 
-### 7.2 Generate the kubeconfig
+### 7.2 Generate the kubeconfig on `shopsphere-bastion-vm`
 
-1. Open the cluster → **Access Cluster**.
-2. Choose **Local Access** and copy the displayed command. Its shape is:
+1. Configure OCI CLI authentication on `shopsphere-bastion-vm` (if not already set up): run `oci setup config` with your OCI User OCID, Tenancy OCID, Region (`<REGION>`), and API key *(or use Instance Principal if `shopsphere-bastion-vm` is matched by an IAM Dynamic Group)*.
+2. In OCI Console, open `shopsphere-oke-cluster` → **Access Cluster** → **Local Access**, copy the displayed command, and run it inside your **PuTTY** session on `shopsphere-bastion-vm`:
 
 ```bash
 oci ce cluster create-kubeconfig \
   --cluster-id <CLUSTER_OCID> \
   --file $HOME/.kube/config \
-  --region <region> \
+  --region <REGION> \
   --token-version 2.0.0 \
   --kube-endpoint PRIVATE_ENDPOINT
 ```
 
-3. Keep your Phase 1 session environment exported so the token helper can authenticate:
-
-```bash
-export OCI_CLI_PROFILE=SHOPSPHERE
-export OCI_CLI_AUTH=security_token
-```
-
-4. Protect the file:
+3. Protect the kubeconfig file:
 
 ```bash
 chmod 600 ~/.kube/config
 ```
 
-> Use the command **the Console shows** rather than retyping it, since it includes the exact endpoint option for your cluster.
+> **Notes:**
+> - Always use `--kube-endpoint PRIVATE_ENDPOINT` (do **not** use `PUBLIC_ENDPOINT`, because ShopSphere's API endpoint is private).
+> - **OCI Cloud Shell** only connects directly to public endpoints (or via a Cloud Shell Private Network attachment). Running `kubectl` directly inside **`shopsphere-bastion-vm`** via PuTTY works immediately with zero tunnels.
+> - If running on a local laptop with session-token auth instead of an API key, also export `OCI_CLI_PROFILE=SHOPSPHERE` and `OCI_CLI_AUTH=security_token`.
 
-### 7.3 Connect directly from `shopsphere-bastion-vm` (Recommended — No Tunnel Needed!)
+### 7.3 Connect Directly from `shopsphere-bastion-vm` (Recommended — No Tunnel Needed!)
 
-When you run `kubectl` **inside PuTTY on `shopsphere-bastion-vm`**, the VM talks directly to `<API_PRIVATE_IP>:6443` over the private VCN network (`shopsphere-bastion-nsg` → `shopsphere-oke-api-nsg` TCP `6443`). **Skip straight to Section 7.5 (`kubectl get nodes`)!**
+Because `shopsphere-bastion-vm` lives inside `shopsphere-vcn` and `shopsphere-bastion-nsg` allows Egress TCP `6443` → `shopsphere-oke-api-nsg`, `kubectl` talks straight to `<API_PRIVATE_IP>:6443` over the private network. **Skip Section 7.4 and go straight to Section 7.5 (`kubectl get nodes`)!**
 
-> **Optional Alternative (only if running `kubectl` on your local laptop via OCI Managed Bastion `shopspherebastion`):**
-> 1. Bastion → `shopspherebastion` → **Create session**:
+### 7.4 Optional Alternative: Local Laptop Tunnel via OCI Managed Bastion
+
+*(Skip this entire section if you are running `kubectl` inside `shopsphere-bastion-vm` via PuTTY.)*
+
+1. In OCI Console, open **Identity & Security → Bastion → `shopspherebastion` → Create session**:
 
 | Field | Value |
 |---|---|
@@ -504,35 +505,29 @@ When you run `kubectl` **inside PuTTY on `shopsphere-bastion-vm`**, the VM talks
 | Name | `oke-api-6443` |
 | IP address | `API_PRIVATE_IP` |
 | Port | `6443` |
-| SSH key | `shopsphere_bastion.pub` |
+| SSH key | `shopsphere-key.pub` |
 | TTL | 60 minutes or less |
 
-2. **Terminal 1:** run the copied tunnel command, with local port `6443`:
+2. **Terminal 1:** run the copied tunnel command on local port `6443`:
 
 ```bash
-ssh -i ~/.ssh/shopsphere_bastion -N -L 6443:<API_PRIVATE_IP>:6443 \
-  -p 22 <SESSION_OCID>@host.bastion.<region>.oci.oraclecloud.com
+ssh -i ~/.ssh/shopsphere-key -N -L 6443:<API_PRIVATE_IP>:6443 \
+  -p 22 <SESSION_OCID>@host.bastion.<REGION>.oci.oraclecloud.com
 ```
 
-3. **Check the API certificate's names** (Terminal 2):
+3. **Terminal 2:** inspect the API certificate SANs and point `kubectl` at `127.0.0.1:6443` (never use `--insecure-skip-tls-verify`):
 
 ```bash
 openssl s_client -connect 127.0.0.1:6443 </dev/null 2>/dev/null | openssl x509 -noout -ext subjectAltName
-```
 
-### 7.4 Point kubectl at the tunnel
-
-`kubectl` must connect to `127.0.0.1` while the certificate is checked against a name it contains. Take the cluster name from `kubectl config get-clusters`, then:
-
-```bash
 kubectl config set-cluster <cluster-name-from-kubeconfig> \
   --server=https://127.0.0.1:6443 \
   --tls-server-name=<API_PRIVATE_IP>
 ```
 
-> If you get a certificate error, use a **name or IP that appears in the SAN list** from 7.3 for `--tls-server-name`. Do **not** use `--insecure-skip-tls-verify`.
-
 ### 7.5 First contact
+
+Run inside your **PuTTY** session on `shopsphere-bastion-vm`:
 
 ```bash
 kubectl get nodes
@@ -547,11 +542,12 @@ NAME          STATUS   ROLES    AGE   VERSION
 
 > `STATUS = Ready` means the kubelet is healthy and the node joined. The count must equal the nodes you created in sections 5 and 6, not a fixed number.
 
-### 7.6 Per-session reminder
+### 7.6 Next-Session Reminder
 
-Each Bastion session expires. For the next work session: create a new port-forward session, run the new tunnel command, and `kubectl` works again with no config change.
+- **Using `shopsphere-bastion-vm` via PuTTY (Recommended):** Just open Pageant + double-click `shopsphere-bastion` in PuTTY — `kubectl` works immediately with no expiring tunnel.
+- **Using Optional OCI Managed Bastion Tunnel (7.4):** Managed Bastion sessions expire after their TTL; create a new port-forward session and re-run the tunnel command.
 
-✅ **Verify:** `kubectl get nodes` lists every node as **Ready** through the tunnel.
+✅ **Verify:** `kubectl get nodes` lists every node from both node pools as **Ready**.
 
 ---
 
@@ -566,6 +562,9 @@ Each Bastion session expires. For the next work session: create a new port-forwa
 | `kubectl get nodes -o wide` | Nodes **Ready**, private internal IPs, expected OS image and runtime |
 | `kubectl get nodes -L kubernetes.io/arch,shopsphere/pool` | Architecture and pool label per node |
 | `kubectl get pods -A -o wide` | System pods **Running** (or **Completed** for jobs) |
+| `kubectl get deployments,services -A` | Core deployments and services active across namespaces |
+| `kubectl describe node <node-name>` | Detailed node capacity, labels, conditions, and events |
+| `kubectl logs <pod-name> -n <namespace>` | Inspect container logs when debugging workloads |
 | `kubectl get --raw='/readyz?verbose'` | API server readiness checks |
 
 > **Healthy baseline:** all nodes `Ready`; system pods (CoreDNS, kube-proxy, CNI) `Running`. Any `CrashLoopBackOff` or `Pending` points to a networking or scheduling problem (section 13).
@@ -616,7 +615,7 @@ This proves the chain **internet → LB → worker NodePort** across the Phase 3
 
 ### 9.1 Prepare
 
-1. Temporarily add to `shopsphere-lb-nsg`: ingress TCP **80** from `<ADMIN_IP>/32` (narrower than the optional world-open rule in Phase 3).
+1. Temporarily add to `shopsphere-lb-nsg`: ingress TCP **80** from `<YOUR_IPV4>/32` (narrower than the optional world-open rule in Phase 3).
 2. Copy the OCIDs of `shopsphere-lb-subnet` and `shopsphere-lb-nsg`.
 
 ### 9.2 Manifest
@@ -688,7 +687,7 @@ When **EXTERNAL-IP** appears:
 curl -I http://<EXTERNAL_IP>
 ```
 
-Expected: `HTTP/1.1 200 OK` from nginx.
+Expected: `HTTP/1.1 200 OK` from nginx (you can also open `http://<EXTERNAL_IP>` in your local browser).
 
 ### 9.4 Clean up
 
@@ -929,10 +928,10 @@ spec:
 | 2 | System and app pools **Active**; nodes in the worker subnet; **no public IPs** | ☐ |
 | 3 | Pools use `shopsphere-oke-worker-nsg` and your SSH key | ☐ |
 | 4 | Node architecture is consistent (or all images are multi-arch) | ☐ |
-| 5 | Bastion tunnel to `API_PRIVATE_IP:6443` works; `kubectl get nodes` shows all **Ready** | ☐ |
+| 5 | `kubectl get nodes` from `shopsphere-bastion-vm` reaches `API_PRIVATE_IP:6443` and shows all nodes **Ready** | ☐ |
 | 6 | `kubectl get pods -A` shows system pods **Running** | ☐ |
 | 7 | DNS test resolves; egress test shows the NAT gateway IP | ☐ |
-| 8 | Direct access to the API endpoint **without** the tunnel fails | ☐ |
+| 8 | Private API endpoint has **no** public IP and is unreachable directly from the public internet | ☐ |
 | 9 | Optional LB test returned `200 OK`, then LB and temporary rule were removed | ☐ |
 | 10 | Namespace `shopsphere` created with Pod Security labels, quota and limits | ☐ |
 | 11 | RBAC test: developer can manage workloads but not read secrets cluster-wide | ☐ |
@@ -940,7 +939,7 @@ spec:
 | 13 | Cost review done; budget alerts still sensible | ☐ |
 | 14 | Design decisions recorded in `docs/adr/0005-oke-design.md` | ☐ |
 
-**Phase success statement:** The Kubernetes cluster is healthy, and your Ubuntu machine administers it only through the private API endpoint using OCI authentication via a time-limited bastion session, with no public exposure of the control plane or nodes.
+**Phase success statement:** The Kubernetes cluster is healthy, and you administer it only through the private API endpoint from `shopsphere-bastion-vm` (via PuTTY + Pageant) using OCI authentication, with zero public exposure of the control plane or worker nodes.
 
 ---
 
@@ -951,10 +950,10 @@ spec:
 | Cluster creation fails with authorization error | Missing IAM permission or wrong compartment | Re-check section 3; read the error for the missing resource type |
 | Cannot select the VCN or subnets | Wrong VCN compartment in the wizard | Choose `shopsphere-network` for the VCN compartment |
 | Nodes stay `NotReady` or never join | Worker ↔ API rules missing (6443, 12250) | Compare worker and API NSG rules with Phase 3, section 11 |
-| Node pool stuck **Creating** | Shape limit, capacity, or image/shape mismatch | Check service limits; pick another shape or AD; use a matching architecture image |
-| `kubectl` connection refused | Bastion tunnel not running or session expired | Create a new session and rerun the tunnel command |
-| `kubectl` certificate error | `--tls-server-name` not in the certificate | Inspect SANs (7.3) and use a name or IP from that list |
-| `You must be logged in to the server` | Expired OCI session token or env vars missing | `oci session refresh --profile SHOPSPHERE`; re-export `OCI_CLI_PROFILE` and `OCI_CLI_AUTH` |
+| Node pool stuck **Creating** or **`Out of Host Capacity`** | Regional shape capacity, fixed fault domain, service limit, or image/shape mismatch | 1. Try another Flex shape (`VM.Standard.E5.Flex`, `E4.Flex`, or `A1.Flex`).<br>2. Leave **Fault domains** blank so OCI auto-places.<br>3. Try another AD (if multi-AD) or lower OCPUs/RAM (`1` OCPU / `8` GB).<br>4. Confirm matching architecture OKE image & check **Limits, Quotas and Usage**. |
+| `kubectl` connection timed out / refused | Missing NSG rule on `shopsphere-bastion-nsg` or `shopsphere-oke-api-nsg` (or optional tunnel stopped) | Verify `shopsphere-bastion-nsg` Egress TCP `6443` → `shopsphere-oke-api-nsg` AND `shopsphere-oke-api-nsg` Ingress TCP `6443` from `shopsphere-bastion-nsg` (or restart tunnel if using 7.4) |
+| `kubectl` certificate error | `--tls-server-name` not in the certificate (only when using 7.4 local tunnel) | Inspect SANs (7.4) and use a name or IP from that list |
+| `You must be logged in to the server` | OCI CLI not configured on `shopsphere-bastion-vm` or expired session token | Run `oci setup config` on `shopsphere-bastion-vm` (or `oci session refresh --profile SHOPSPHERE` if using session-token auth) |
 | CoreDNS `Pending` | No schedulable node (resources or taints) | Check node capacity and any taints you added |
 | Pods `ImagePullBackOff` | No egress, wrong architecture, or private registry auth | Check NAT route and NSG 443 egress; check `kubernetes.io/arch`; use an image pull secret or OCIR access |
 | `exec format error` in a pod | Image architecture does not match node (ARM vs x86) | Use a multi-arch image or a matching node pool |
@@ -986,7 +985,7 @@ spec:
 
 ### Hardening checklist
 
-- [ ] Private API endpoint; access only through a bastion session
+- [ ] Private API endpoint; access only through `shopsphere-bastion-vm` (or an OCI Bastion session)
 - [ ] Workers have private IPs only; egress through NAT and service gateway
 - [ ] NSGs, not security lists, carry the policy; no `0.0.0.0/0` ingress on workers or API
 - [ ] Pod Security Admission labels set on application namespaces
